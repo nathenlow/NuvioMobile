@@ -49,7 +49,6 @@ import nuvio.composeapp.generated.resources.compose_player_capture_line
 import nuvio.composeapp.generated.resources.compose_player_collapse_lines
 import nuvio.composeapp.generated.resources.compose_player_expand_lines
 import nuvio.composeapp.generated.resources.compose_player_loading_lines
-import nuvio.composeapp.generated.resources.compose_player_nudge_hint
 import nuvio.composeapp.generated.resources.compose_player_no_subtitle_lines_found
 import nuvio.composeapp.generated.resources.compose_player_reload
 import nuvio.composeapp.generated.resources.compose_player_reset
@@ -86,7 +85,6 @@ fun SubtitleStylePanel(
     onAutoSyncCapture: () -> Unit,
     onAutoSyncCueSelected: (SubtitleSyncCue) -> Unit,
     onAutoSyncReload: () -> Unit,
-    onAutoSyncNudge: (Int) -> Unit = {},
     supportsAssStyleCustomization: Boolean = false,
 ) {
     val sectionGap = if (isCompact) 12.dp else 16.dp
@@ -147,7 +145,6 @@ fun SubtitleStylePanel(
             onCapture = onAutoSyncCapture,
             onCueSelected = onAutoSyncCueSelected,
             onReload = onAutoSyncReload,
-            onNudge = onAutoSyncNudge,
         )
 
         Text(
@@ -288,7 +285,6 @@ private fun SubtitleAutoSyncSection(
     onCapture: () -> Unit,
     onCueSelected: (SubtitleSyncCue) -> Unit,
     onReload: () -> Unit,
-    onNudge: (Int) -> Unit,
 ) {
     val tokens = MaterialTheme.nuvio
     val capturedPositionMs = state.capturedPositionMs
@@ -322,18 +318,6 @@ private fun SubtitleAutoSyncSection(
                     ),
                     onClick = { expanded = !expanded },
                 )
-            }
-        }
-
-        if (selectedAddonSubtitle != null) {
-            // Moves the whole subtitle by minutes, and audio sync then fine-tunes from there. For a
-            // subtitle that is further off than audio sync looks (about a minute).
-            SubtitleHelperText(stringResource(Res.string.compose_player_nudge_hint))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SubtitleTextAction(label = "-5m", onClick = { onNudge(-300_000) })
-                SubtitleTextAction(label = "-1m", onClick = { onNudge(-60_000) })
-                SubtitleTextAction(label = "+1m", onClick = { onNudge(60_000) })
-                SubtitleTextAction(label = "+5m", onClick = { onNudge(300_000) })
             }
         }
 

@@ -28,7 +28,10 @@ This is a fork of [NuvioMedia/NuvioMobile](https://github.com/NuvioMedia/NuvioMo
 - Settings > Content & Discovery > Addons > Reload addons for all profiles refreshes the addons of every profile on the account.
 - Library Downloaded and History views: the History view lists everything you watched, including unfinished titles, as shelves or a grid with sort, status and type filters, View all, paging, refresh and removal from your Nuvio account history.
 - Settings > Advanced > Clear image cache, and saved posters and cover images are rechecked with the server after a week, so a replaced picture shows up.
-- Audio subtitle sync: when subtitle auto sync finds no match, it listens to the stream's audio, finds the dialogue and aligns the subtitles to it. Progress shows on the subtitle card.
+- Auto-play profile: Settings > Advanced > Auto-play profile lets the same profiles pick the stream when playing automatically, for example to skip 4K on a screen that is not 4K. It has its own preferred resolution.
+- Share a profile by QR code: a download or auto-play profile (with its markers) shows as a QR code in its Share dialog. Scanning it with the other phone's camera opens the app, which says what kind of profile it is and asks before importing.
+- Subtitle delay: hold the + or - button to keep stepping, in bigger steps the longer you hold.
+- Subtitle Auto Sync capture: after Capture, Show all lists every subtitle line, and a time stepper moves the window of lines, so a subtitle minutes off from the video can still be matched to the line you just heard.
 
 It follows upstream `cmp-rewrite` and is not affiliated with the Nuvio team.
 

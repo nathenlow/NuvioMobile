@@ -4,20 +4,16 @@ internal data class AutoSyncSubtitleCandidate(
     val url: String,
     val language: String,
     val name: String? = null,
+    val headers: Map<String, String> = emptyMap(),
 )
 
 /**
- * Optional Android AutoSync capability layered beside PlayerEngineController.
+ * Optional AutoSync capability layered beside PlayerEngineController.
  * Other platforms do not need to implement it.
  */
 internal interface AutoSyncPlayerController {
     fun cancelForManualSubtitleDelay()
-
-    /**
-     * Moves the subtitle by [deltaMs] and lets audio sync search again from there, so a subtitle
-     * minutes off can still be fine-tuned. False when audio sync is not running on it.
-     */
-    fun nudgeSubtitleForAudioSync(deltaMs: Int): Boolean = false
+    fun setAutoSyncContent(contentType: String?, videoId: String?) {}
     fun setAutoSyncSubtitleCandidates(candidates: List<AutoSyncSubtitleCandidate>)
     fun setSubtitleUriWithAutoSync(url: String)
     fun setSubtitleUriWithSelectedAutoSync(url: String)

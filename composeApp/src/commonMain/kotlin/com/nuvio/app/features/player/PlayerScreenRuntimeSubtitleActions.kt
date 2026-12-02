@@ -70,15 +70,6 @@ internal fun PlayerScreenRuntime.setSubtitleDelay(delayMs: Int) {
     playerController?.setSubtitleDelayMs(clamped)
 }
 
-/**
- * Moves the subtitle by [deltaMs] for audio sync, which then fine-tunes from the new position. When
- * audio sync is not running on this subtitle, it is the same as changing the delay by hand.
- */
-internal fun PlayerScreenRuntime.nudgeSubtitleForAutoSync(deltaMs: Int) {
-    val moved = (playerController as? AutoSyncPlayerController)?.nudgeSubtitleForAudioSync(deltaMs) == true
-    if (!moved) setSubtitleDelay(subtitleDelayMs + deltaMs)
-}
-
 private const val MAX_LOCAL_SUBTITLE_BYTES = 5 * 1024 * 1024
 
 internal fun PlayerScreenRuntime.loadSubtitleAutoSyncCues(force: Boolean = false) {
