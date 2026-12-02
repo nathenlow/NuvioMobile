@@ -61,6 +61,9 @@ import com.nuvio.app.core.auth.DeviceSessionRegistration
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.deeplink.AppDeepLink
 import com.nuvio.app.core.deeplink.AppDeepLinkRepository
+import com.nuvio.app.features.downloads.ProfileShare
+import com.nuvio.app.features.downloads.ProfileShareImportDialog
+import nuvio.composeapp.generated.resources.profile_share_invalid
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.network.NetworkCondition
 import com.nuvio.app.core.network.NetworkStatusRepository
@@ -728,6 +731,8 @@ internal fun MainAppContent(
         }
     }
 
+        ProfileShareImportDialog()
+
         LaunchedEffect(navController) {
             if (!ownsAppRuntime) return@LaunchedEffect
             AppDeepLinkRepository.pendingDeepLink.collectLatest { deepLink ->
@@ -778,6 +783,13 @@ internal fun MainAppContent(
                         activateTab(AppScreenTab.Library)
                         navController.navigate(DownloadsRoute(downloadsTitle)) {
                             launchSingleTop = true
+                        }
+                        AppDeepLinkRepository.markConsumed(deepLink)
+                    }
+
+                    is AppDeepLink.ProfileShare -> {
+                        if (!ProfileShare.offer(deepLink.data)) {
+                            NuvioToastController.show(getString(Res.string.profile_share_invalid))
                         }
                         AppDeepLinkRepository.markConsumed(deepLink)
                     }

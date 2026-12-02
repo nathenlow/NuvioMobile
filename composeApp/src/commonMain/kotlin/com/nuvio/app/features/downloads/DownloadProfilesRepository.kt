@@ -19,6 +19,10 @@ object DownloadProfilesRepository {
         val activeId: String = PROFILE_ID_CACHED,
         val profiles: List<DownloadProfile> = emptyList(),
         val format: StreamFormatSetup = StreamFormatSetup(),
+        /** The profile that picks the stream when playing automatically; empty means none. */
+        val autoPlayId: String = "",
+        /** The "preferred resolution" the profiles read when they play automatically. 0 means none. */
+        val autoPlayResolution: Int = 0,
     )
 
     // Names are set by the screens, which can read the string resources.
@@ -35,6 +39,13 @@ object DownloadProfilesRepository {
     private val _format = MutableStateFlow(StreamFormatSetup())
     /** The addon's name and description templates and the markers read from them. */
     val format: StateFlow<StreamFormatSetup> = _format.asStateFlow()
+
+    private val _autoPlayId = MutableStateFlow("")
+    /** The profile that picks the stream for automatic playback, or empty when none does. */
+    val autoPlayId: StateFlow<String> = _autoPlayId.asStateFlow()
+
+    private val _autoPlayResolution = MutableStateFlow(0)
+    val autoPlayResolution: StateFlow<Int> = _autoPlayResolution.asStateFlow()
 
     private var loaded = false
 
@@ -66,6 +77,8 @@ object DownloadProfilesRepository {
         _profiles.value = all
         _activeId.value = stored.activeId.takeIf { id -> all.any { it.id == id } } ?: PROFILE_ID_CACHED
         _format.value = stored.format
+        _autoPlayId.value = stored.autoPlayId.takeIf { id -> all.any { it.id == id } } ?: ""
+        _autoPlayResolution.value = stored.autoPlayResolution
         loaded = true
     }
 
@@ -85,6 +98,26 @@ object DownloadProfilesRepository {
     fun active(): DownloadProfile {
         ensureLoaded()
         return _profiles.value.firstOrNull { it.id == _activeId.value } ?: cachedDebridProfile(cachedName)
+    }
+
+    /** The profile automatic playback uses, or null when it is off (or cannot be read). */
+    fun autoPlayProfile(): DownloadProfile? = runCatching {
+        ensureLoaded()
+        _profiles.value.firstOrNull { it.id == _autoPlayId.value }
+    }.getOrNull()
+
+    /** Picks the profile for automatic playback; an empty [id] turns it off. */
+    fun setAutoPlay(id: String) {
+        ensureLoaded()
+        if (id.isNotEmpty() && _profiles.value.none { it.id == id }) return
+        _autoPlayId.value = id
+        persist()
+    }
+
+    fun setAutoPlayResolution(height: Int) {
+        ensureLoaded()
+        _autoPlayResolution.value = height
+        persist()
     }
 
     fun setActive(id: String) {
@@ -128,6 +161,7 @@ object DownloadProfilesRepository {
             _profiles.value.filterNot { it.id == id }
         }
         if (_activeId.value == id && id != PROFILE_ID_DIY) _activeId.value = PROFILE_ID_CACHED
+        if (_autoPlayId.value == id && id != PROFILE_ID_DIY) _autoPlayId.value = ""
         persist()
     }
 
@@ -153,6 +187,8 @@ object DownloadProfilesRepository {
                     activeId = _activeId.value,
                     profiles = _profiles.value.filter { !it.builtIn },
                     format = _format.value,
+                    autoPlayId = _autoPlayId.value,
+                    autoPlayResolution = _autoPlayResolution.value,
                 ),
             ),
         )

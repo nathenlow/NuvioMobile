@@ -132,6 +132,9 @@ internal class AutoSyncPlayerEngineController(
         base.clearExternalSubtitleAndSelect(trackIndex)
     }
 
+    override fun nudgeSubtitleForAudioSync(deltaMs: Int): Boolean =
+        coordinator.nudgeAudioSync(deltaMs)
+
     override fun cancelForManualSubtitleDelay() {
         coordinator.cancelForManualDelay()
         AutoSyncSyncedSubtitle.clear()

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="autoplay_profile_title">Auto-play profile</string>
+    <string name="autoplay_profile_summary">Picks the stream when playing automatically, for example to skip 4K on a screen that is not 4K</string>
+    <string name="autoplay_profile_off">Off</string>
+    <string name="autoplay_profile_off_description">Use the stream selection mode from Playback settings as it is</string>
+    <string name="autoplay_profile_sheet_description">Automatic playback drops the streams a profile excludes and starts with the stream its first matching rule picks. Edit a copy to cap the resolution, for example at 1080p.</string>
+</resources>

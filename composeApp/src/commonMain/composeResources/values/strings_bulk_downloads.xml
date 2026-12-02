@@ -62,7 +62,7 @@
     <string name="downloads_verify_clean">Everything matches</string>
     <string name="downloads_verify_result">Removed %1$d without a file, restored %2$d, cleaned up %3$d leftovers</string>
     <string name="downloads_verify_unmatched">%1$d video files could not be identified and were left alone</string>
-    <string name="settings_advanced_section_downloads">Downloads</string>
+    <string name="settings_advanced_section_downloads">DOWNLOADS</string>
     <string name="downloads_concurrent_title">Concurrent downloads</string>
     <string name="downloads_concurrent_description">How many downloads run at the same time. The rest wait their turn, in the order they were queued.</string>
     <string name="downloads_resolution_title">Preferred resolution</string>

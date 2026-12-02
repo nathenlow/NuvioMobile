@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="compose_player_expand_lines">Show all</string>
+    <string name="compose_player_collapse_lines">Show fewer</string>
+    <string name="compose_player_browse_hint">Subtitles far off? Move the window of lines, hold to jump by minutes, then tap the line you just heard.</string>
+    <string name="compose_player_browse_back">Back to captured time</string>
+    <string name="compose_player_nudge_hint">Subtitles minutes off? Move them closer first, then audio sync fine-tunes.</string>
+</resources>

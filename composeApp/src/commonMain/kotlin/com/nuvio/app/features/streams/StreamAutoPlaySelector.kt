@@ -1,6 +1,9 @@
 package com.nuvio.app.features.streams
 
 import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.features.downloads.DownloadProfilesRepository
+import com.nuvio.app.features.downloads.applyExclusions
+import com.nuvio.app.features.downloads.pickStream
 
 object StreamAutoPlaySelector {
 
@@ -87,7 +90,7 @@ object StreamAutoPlaySelector {
             StreamAutoPlaySource.INSTALLED_ADDONS_ONLY -> streams.filter { it.serverTarget != null || it.addonName in installedAddonNames }
             StreamAutoPlaySource.ENABLED_PLUGINS_ONLY -> streams.filter { it.addonName !in installedAddonNames }
         }
-        val candidateStreams = sourceScopedStreams.filter { stream ->
+        val scopedCandidates = sourceScopedStreams.filter { stream ->
             val isAddonStream = stream.addonName in installedAddonNames
             if (stream.serverTarget != null) {
                 true
@@ -97,7 +100,8 @@ object StreamAutoPlaySelector {
                 selectedPlugins.isEmpty() || stream.addonName in selectedPlugins
             }
         }
-        if (candidateStreams.isEmpty()) return StreamAutoPlayEvaluation()
+        if (scopedCandidates.isEmpty()) return StreamAutoPlayEvaluation()
+        val candidateStreams = applyAutoPlayProfile(scopedCandidates)
         if (mode == StreamAutoPlayMode.MANUAL && !bingeGroupOnly) {
             return StreamAutoPlayEvaluation()
         }
@@ -201,6 +205,18 @@ object StreamAutoPlaySelector {
                 it.isPendingDebridAutoPlay(debridEnabled, activeResolverProviderId)
             },
         )
+    }
+
+    /**
+     * Applies the profile chosen in Advanced settings, if any: streams it excludes are dropped (unless
+     * that would leave nothing), and the stream its first matching rule picks goes first.
+     */
+    private fun applyAutoPlayProfile(candidates: List<StreamItem>): List<StreamItem> {
+        val profile = DownloadProfilesRepository.autoPlayProfile() ?: return candidates
+        val height = DownloadProfilesRepository.autoPlayResolution.value
+        val kept = profile.applyExclusions(candidates, height).ifEmpty { candidates }
+        val pick = profile.pickStream(kept, height) ?: return kept
+        return listOf(pick) + kept.filter { it !== pick }
     }
 
     private fun StreamItem.isAutoPlayable(

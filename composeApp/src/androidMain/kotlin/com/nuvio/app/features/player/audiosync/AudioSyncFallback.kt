@@ -46,7 +46,16 @@ internal class AudioSyncFallback(
     private val onStatus: (AudioSyncStatus) -> Unit = {},
 ) {
     /** The subtitle being synced, with its original cues and the sidecar attachment it lives in. */
-    private class Target(val url: String, val cues: List<CuesWithTiming>, val generation: Long)
+    private class Target(
+        val url: String,
+        /** The cues audio sync works on: the originals moved by [coarseMs]. */
+        val cues: List<CuesWithTiming>,
+        val generation: Long,
+        /** The subtitle as it came, to put back when the sync stops. */
+        val original: List<CuesWithTiming> = cues,
+        /** How far the viewer moved the subtitle by hand before audio sync looked at it. */
+        val coarseMs: Long = 0L,
+    )
 
     private val target = AtomicReference<Target?>(null)
     private var appliedModel: SubtitleSyncModel? = null
@@ -132,13 +141,52 @@ internal class AudioSyncFallback(
             sidecar.commitPreparedSidecarSubtitle(
                 expectedCurrentUrl = previous.url,
                 newUrl = previous.url,
-                cues = previous.cues,
+                cues = previous.original,
                 expectedGeneration = previous.generation,
             )
         }
         appliedModel = null
         engine.listensBeforeSession = false
         engine.stopSession()
+    }
+
+    /**
+     * Moves the subtitle by [deltaMs] on top of what was moved before, and starts the audio search
+     * again from there. Audio sync only looks about a minute either way, so this brings a subtitle
+     * that is minutes off into range. False when audio sync is not running on a subtitle.
+     */
+    fun shiftCoarse(deltaMs: Long): Boolean {
+        val current = target.get() ?: return false
+        val coarse = (current.coarseMs + deltaMs).coerceIn(-MAX_COARSE_MS, MAX_COARSE_MS)
+        val shifted = shiftCues(current.original, coarse)
+        val next = Target(current.url, shifted, current.generation, current.original, coarse)
+        target.set(next)
+        appliedModel = null
+        engine.stopSession()
+        scope.launch {
+            val committed = sidecar.commitPreparedSidecarSubtitle(
+                expectedCurrentUrl = next.url,
+                newUrl = next.url,
+                cues = shifted,
+                expectedGeneration = next.generation,
+            )
+            if (target.get() !== next) return@launch
+            if (!committed) return@launch stop()
+            // A different start gives the remembered mapping a different key: it is relative to this shift.
+            engine.startSession("${next.url}#coarse=$coarse", shifted)
+        }
+        return true
+    }
+
+    private fun shiftCues(cues: List<CuesWithTiming>, shiftMs: Long): List<CuesWithTiming> {
+        if (shiftMs == 0L) return cues
+        val shiftUs = shiftMs * 1_000L
+        return cues.mapNotNull { entry ->
+            if (entry.startTimeUs == C.TIME_UNSET) return@mapNotNull entry
+            val start = entry.startTimeUs + shiftUs
+            // A line moved before the start of the video can never show.
+            if (start < 0L) null else CuesWithTiming(entry.cues, start, entry.durationUs)
+        }
     }
 
     /**
@@ -210,6 +258,7 @@ internal class AudioSyncFallback(
         private const val TICK_MS = 250L
         private const val CUES_WAIT_MS = 5_000L
         private const val CUES_POLL_MS = 50L
+        private const val MAX_COARSE_MS = 30 * 60_000L
 
         /** The fallback for the stream at [sourceUrl], wired to the device. */
         fun create(

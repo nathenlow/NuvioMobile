@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_share_include_markers">Include markers</string>
+    <string name="profile_share_qr_hint">Scan with the other phone's camera. It opens the app and asks to import this profile.</string>
+    <string name="profile_share_too_large">Too large for a QR code. Turn off markers, or copy the text below instead.</string>
+    <string name="profile_share_import_title">Import profile?</string>
+    <string name="profile_share_import_message">%1$s: %2$d rules, %3$d exclusions, %4$d markers. It is saved as a new profile you can edit.</string>
+    <string name="profile_share_imported">Imported %1$s</string>
+    <string name="profile_share_invalid">This profile link is not valid</string>
+    <string name="profile_share_for_download">This is a download profile. It picks the stream for bulk downloads and will be set as yours.</string>
+    <string name="profile_share_for_autoplay">This is an auto-play profile. It picks the stream when playing automatically and will be set as yours.</string>
+</resources>

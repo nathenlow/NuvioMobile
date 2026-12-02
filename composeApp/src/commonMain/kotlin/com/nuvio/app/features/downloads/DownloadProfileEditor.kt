@@ -88,7 +88,11 @@ private data class OpenCard(val exclusion: Boolean, val index: Int)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ColumnScope.DownloadProfileEditorContent(profile: DownloadProfile, onBack: () -> Unit) {
+internal fun ColumnScope.DownloadProfileEditorContent(
+    profile: DownloadProfile,
+    onBack: () -> Unit,
+    forPlayback: Boolean = false,
+) {
     val readOnly = profile.builtIn
     val copyName = stringResource(Res.string.downloads_profile_copy_name, "%s")
     var editing by remember { mutableStateOf<ConditionTarget?>(null) }
@@ -132,6 +136,10 @@ internal fun ColumnScope.DownloadProfileEditorContent(profile: DownloadProfile, 
             title = { Text(stringResource(Res.string.downloads_profile_export)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProfileQrContent(
+                        profile,
+                        if (forPlayback) ProfileShare.Purpose.AutoPlay else ProfileShare.Purpose.Download,
+                    )
                     Text(
                         text = stringResource(Res.string.downloads_profile_export_hint),
                         style = MaterialTheme.typography.bodySmall,

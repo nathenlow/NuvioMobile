@@ -23,6 +23,11 @@ internal sealed interface AppDeepLink {
 
     data object Downloads : AppDeepLink
 
+    /** A shared download profile; [data] is its encoded form. */
+    data class ProfileShare(
+        val data: String,
+    ) : AppDeepLink
+
     data class Party(
         val code: String,
     ) : AppDeepLink
@@ -101,6 +106,8 @@ internal fun parseAppDeepLink(url: String): AppDeepLink? {
         "imdb", "tmdb" -> parseProviderMetaDeepLink(host, pathSegments, parsedUrl)
 
         "downloads" -> AppDeepLink.Downloads
+
+        "profile" -> firstParameter(parsedUrl, "d")?.let(AppDeepLink::ProfileShare)
 
         "party" -> partyDeepLink(pathSegments.firstOrNull() ?: firstParameter(parsedUrl, "code"))
 

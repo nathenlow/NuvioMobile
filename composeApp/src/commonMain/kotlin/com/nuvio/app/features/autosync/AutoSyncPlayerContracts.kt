@@ -12,6 +12,12 @@ internal data class AutoSyncSubtitleCandidate(
  */
 internal interface AutoSyncPlayerController {
     fun cancelForManualSubtitleDelay()
+
+    /**
+     * Moves the subtitle by [deltaMs] and lets audio sync search again from there, so a subtitle
+     * minutes off can still be fine-tuned. False when audio sync is not running on it.
+     */
+    fun nudgeSubtitleForAudioSync(deltaMs: Int): Boolean = false
     fun setAutoSyncSubtitleCandidates(candidates: List<AutoSyncSubtitleCandidate>)
     fun setSubtitleUriWithAutoSync(url: String)
     fun setSubtitleUriWithSelectedAutoSync(url: String)

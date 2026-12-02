@@ -78,10 +78,16 @@ private fun DownloadProfile.summary(): String = when (id) {
 /** Pick the profile bulk download uses, or open one to view or edit it. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun DownloadProfilesSheet(onDismiss: () -> Unit) {
+fun DownloadProfilesSheet(onDismiss: () -> Unit, forPlayback: Boolean = false) {
     rememberDownloadProfileNames()
     val profiles by DownloadProfilesRepository.profiles.collectAsStateWithLifecycle()
-    val activeId by DownloadProfilesRepository.activeId.collectAsStateWithLifecycle()
+    val downloadActiveId by DownloadProfilesRepository.activeId.collectAsStateWithLifecycle()
+    val autoPlayId by DownloadProfilesRepository.autoPlayId.collectAsStateWithLifecycle()
+    // The same profiles serve both: this sheet picks which one downloads use, or which one plays automatically.
+    val activeId = if (forPlayback) autoPlayId else downloadActiveId
+    val setActive: (String) -> Unit = {
+        if (forPlayback) DownloadProfilesRepository.setAutoPlay(it) else DownloadProfilesRepository.setActive(it)
+    }
     var editingId by remember { mutableStateOf<String?>(null) }
     var showImport by remember { mutableStateOf(false) }
     var showMarkers by remember { mutableStateOf(false) }
@@ -95,7 +101,7 @@ fun DownloadProfilesSheet(onDismiss: () -> Unit) {
     NuvioModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState) {
         val editingProfile = editingId?.let { id -> profiles.firstOrNull { it.id == id } }
         if (editingProfile != null) {
-            DownloadProfileEditorContent(profile = editingProfile, onBack = { editingId = null })
+            DownloadProfileEditorContent(profile = editingProfile, onBack = { editingId = null }, forPlayback = forPlayback)
         } else if (showMarkers) {
             StreamMarkersContent(onBack = { showMarkers = false })
         } else if (showImport) {
@@ -103,7 +109,7 @@ fun DownloadProfilesSheet(onDismiss: () -> Unit) {
                 onDismiss = { showImport = false },
                 onImported = { profile ->
                     showImport = false
-                    DownloadProfilesRepository.setActive(profile.id)
+                    setActive(profile.id)
                     editingId = profile.id
                 },
             )
@@ -113,21 +119,27 @@ fun DownloadProfilesSheet(onDismiss: () -> Unit) {
                 .padding(bottom = nuvioSafeBottomPadding(16.dp)),
         ) {
             Text(
-                text = stringResource(Res.string.downloads_profile_title),
+                text = stringResource(
+                    if (forPlayback) Res.string.autoplay_profile_title else Res.string.downloads_profile_title,
+                ),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
             Text(
-                text = stringResource(Res.string.downloads_profile_sheet_description),
+                text = stringResource(
+                    if (forPlayback) Res.string.autoplay_profile_sheet_description else Res.string.downloads_profile_sheet_description,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
             NuvioBottomSheetDivider()
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                val preferredResolution by DownloadsRepository.preferredResolution.collectAsStateWithLifecycle()
+                val downloadResolution by DownloadsRepository.preferredResolution.collectAsStateWithLifecycle()
+                val autoPlayResolution by DownloadProfilesRepository.autoPlayResolution.collectAsStateWithLifecycle()
+                val preferredResolution = if (forPlayback) autoPlayResolution else downloadResolution
                 Column(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -146,7 +158,10 @@ fun DownloadProfilesSheet(onDismiss: () -> Unit) {
                         PREFERRED_RESOLUTION_CHOICES.forEach { height ->
                             FilterChip(
                                 selected = preferredResolution == height,
-                                onClick = { DownloadsRepository.setPreferredResolution(height) },
+                                onClick = {
+                                    if (forPlayback) DownloadProfilesRepository.setAutoPlayResolution(height)
+                                    else DownloadsRepository.setPreferredResolution(height)
+                                },
                                 label = {
                                     Text(
                                         if (height == 0) stringResource(Res.string.downloads_resolution_auto)
@@ -158,11 +173,24 @@ fun DownloadProfilesSheet(onDismiss: () -> Unit) {
                     }
                 }
                 NuvioBottomSheetDivider()
+                if (forPlayback) {
+                    NuvioBottomSheetActionRow(
+                        title = stringResource(Res.string.autoplay_profile_off),
+                        selected = activeId.isEmpty(),
+                        onClick = { setActive("") },
+                    )
+                    Text(
+                        text = stringResource(Res.string.autoplay_profile_off_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                    )
+                }
                 profiles.forEach { profile ->
                     NuvioBottomSheetActionRow(
                         title = profile.name,
                         selected = profile.id == activeId,
-                        onClick = { DownloadProfilesRepository.setActive(profile.id) },
+                        onClick = { setActive(profile.id) },
                         trailingContent = {
                             IconButton(onClick = { editingId = profile.id }) {
                                 Icon(
@@ -188,7 +216,7 @@ fun DownloadProfilesSheet(onDismiss: () -> Unit) {
                     onClick = {
                         val source = profiles.firstOrNull { it.id == activeId } ?: profiles.first()
                         val copy = DownloadProfilesRepository.duplicate(source, copyName.replace("%s", source.name))
-                        DownloadProfilesRepository.setActive(copy.id)
+                        setActive(copy.id)
                         editingId = copy.id
                     },
                 )

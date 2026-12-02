@@ -4,6 +4,7 @@ import com.nuvio.app.features.player.PlayerEngineController
 import com.nuvio.app.features.player.audiosync.AudioModelTimeMapper
 import com.nuvio.app.features.player.audiosync.AudioSyncStatus
 import com.nuvio.app.features.player.audiosync.SubtitleSyncModel
+import com.nuvio.app.features.player.audiosync.SubtitleSyncSegment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -50,6 +51,7 @@ internal class AutoSyncMpvCoordinator(
 ) {
     private var job: Job? = null
     private var audioApplyJob: Job? = null
+    private var audioSession: AudioSession? = null
     private var operationToken = 0L
     private var candidates: List<AutoSyncSubtitleCandidate> = emptyList()
     private var appliedListener: ((subtitleUrl: String, delayMs: Int) -> Unit)? = null
@@ -78,6 +80,7 @@ internal class AutoSyncMpvCoordinator(
         job = null
         audioApplyJob?.cancel()
         audioApplyJob = null
+        audioSession = null
         audioFallback?.stop()
         AutoSyncSyncedSubtitle.clearSyncing()
     }
@@ -203,14 +206,46 @@ internal class AutoSyncMpvCoordinator(
         if (token != operationToken) return false
         val dialogue = AutoSyncSubtitleCueParser.parse(body, url).map { Triple(it.startTimeMs, it.endTimeMs, it.text) }
 
+        val session = AudioSession(url, body, dialogue, token, base, replaceExternalSubtitle)
+        audioSession = session
+        if (!beginAudioSync(session)) {
+            audioSession = null
+            return false
+        }
+        return true
+    }
+
+    /** One subtitle being synced to the audio, with how far the viewer moved it by hand first. */
+    private class AudioSession(
+        val url: String,
+        val body: String,
+        val dialogue: List<Triple<Long, Long, String>>,
+        val token: Long,
+        val base: PlayerEngineController,
+        val replaceExternalSubtitle: (replacedUrl: String, path: String) -> Unit,
+        var coarseMs: Long = 0L,
+    )
+
+    /** Starts the audio fallback on the session's subtitle, as moved by its coarse shift. */
+    private fun beginAudioSync(session: AudioSession): Boolean {
+        val fallback = audioFallback ?: return false
+        val coarse = session.coarseMs
+        val shifted = if (coarse == 0L) {
+            session.dialogue
+        } else {
+            session.dialogue
+                .map { Triple(it.first + coarse, it.second + coarse, it.third) }
+                .filter { it.first >= 0L }
+        }
         // Mappings arrive as the audio is heard; only the latest is worth writing.
         val mappings = Channel<SubtitleSyncModel>(Channel.CONFLATED)
-        AutoSyncSyncedSubtitle.markSyncing(url)
+        AutoSyncSyncedSubtitle.markSyncing(session.url)
         val started = fallback.takeOver(
-            subtitleKey = url,
-            dialogue = dialogue,
+            // A different shift is a different problem: a remembered mapping must not cross over.
+            subtitleKey = if (coarse == 0L) session.url else "${session.url}#coarse=$coarse",
+            dialogue = shifted,
             onModel = { mappings.trySend(it) },
-            onStatus = { status -> if (token == operationToken) showAudioSyncStatus(url, status) },
+            onStatus = { status -> if (session.token == operationToken) showAudioSyncStatus(session.url, status) },
         )
         if (!started) {
             AutoSyncSyncedSubtitle.clearSyncing()
@@ -219,13 +254,49 @@ internal class AutoSyncMpvCoordinator(
         audioApplyJob = scope.launch {
             for (model in mappings) {
                 try {
-                    applyAudioMapping(url, body, model, base, replaceExternalSubtitle)
+                    // The mapping is relative to the moved subtitle: fold the move back in.
+                    applyAudioMapping(
+                        session.url, session.body, withCoarseShift(model, coarse), session.base, session.replaceExternalSubtitle,
+                    )
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
                     // Technical failures stay silent: the subtitle keeps the timing it has.
                 }
             }
+        }
+        return true
+    }
+
+    private fun withCoarseShift(model: SubtitleSyncModel, coarseMs: Long): SubtitleSyncModel =
+        if (coarseMs == 0L) {
+            model
+        } else {
+            SubtitleSyncModel(model.segments.map { it.copy(shiftMs = it.shiftMs + coarseMs * it.scale) })
+        }
+
+    /**
+     * Moves the subtitle by [deltaMs] and lets the audio search again from there, so a subtitle
+     * minutes off, beyond what the audio looks at, can still be fine-tuned. False when no audio
+     * sync is running on a subtitle.
+     */
+    fun nudgeAudioSync(deltaMs: Long): Boolean {
+        val session = audioSession ?: return false
+        if (audioFallback == null) return false
+        session.coarseMs = (session.coarseMs + deltaMs).coerceIn(-MAX_COARSE_MS, MAX_COARSE_MS)
+        audioApplyJob?.cancel()
+        audioApplyJob = null
+        audioFallback.stop()
+        scope.launch {
+            // Show the moved subtitle right away; the audio refines it when it finds a match.
+            val moved = SubtitleSyncModel(listOf(SubtitleSyncSegment(0L, 1.0, session.coarseMs.toDouble())))
+            val retimed = withContext(autoSyncCpuDispatcher) {
+                AutoSyncSubtitleTextRetimer.retime(session.body, AudioModelTimeMapper(moved))
+            } ?: return@launch
+            val path = writeSubtitleCopy(session.url, retimed) ?: return@launch
+            if (audioSession !== session) return@launch
+            session.replaceExternalSubtitle(session.url, path)
+            if (!beginAudioSync(session)) audioSession = null
         }
         return true
     }
@@ -293,6 +364,10 @@ internal class AutoSyncMpvCoordinator(
 
     /** Same digits as java.lang.Integer.toHexString. */
     private fun Int.toHexString(): String = toUInt().toString(16)
+
+    private companion object {
+        const val MAX_COARSE_MS = 30 * 60_000L
+    }
 }
 
 /**
@@ -341,6 +416,8 @@ internal open class AutoSyncMpvEngineController(
         coordinator.cancel()
         base.clearExternalSubtitleAndSelect(trackIndex)
     }
+
+    override fun nudgeSubtitleForAudioSync(deltaMs: Int): Boolean = coordinator.nudgeAudioSync(deltaMs.toLong())
 
     override fun cancelForManualSubtitleDelay() {
         coordinator.cancel()

@@ -55,7 +55,11 @@ import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.downloads_concurrent_description
+import nuvio.composeapp.generated.resources.autoplay_profile_off
+import nuvio.composeapp.generated.resources.autoplay_profile_summary
+import nuvio.composeapp.generated.resources.autoplay_profile_title
 import nuvio.composeapp.generated.resources.downloads_profile_title
+import nuvio.composeapp.generated.resources.settings_playback_section_stream_auto_play
 import nuvio.composeapp.generated.resources.downloads_storage_free
 import nuvio.composeapp.generated.resources.downloads_storage_title
 import nuvio.composeapp.generated.resources.downloads_verify_unavailable
@@ -120,6 +124,9 @@ internal fun LazyListScope.advancedSettingsContent(
     }
     item {
         DownloadSettingsSection(isTablet = isTablet)
+    }
+    item {
+        AutoPlayProfileSection(isTablet = isTablet)
     }
     if (SentrySettingsRepository.isSupported) {
         item {
@@ -209,6 +216,32 @@ internal fun LazyListScope.advancedSettingsContent(
                     },
                 )
             }
+        }
+    }
+}
+
+/** Lets automatic playback choose its stream with a profile, like downloads do. */
+@Composable
+private fun AutoPlayProfileSection(isTablet: Boolean) {
+    var showSheet by remember { mutableStateOf(false) }
+    rememberDownloadProfileNames()
+    val profiles by DownloadProfilesRepository.profiles.collectAsStateWithLifecycle()
+    val autoPlayId by DownloadProfilesRepository.autoPlayId.collectAsStateWithLifecycle()
+    val current = profiles.firstOrNull { it.id == autoPlayId }?.name
+        ?: stringResource(Res.string.autoplay_profile_off)
+    if (showSheet) DownloadProfilesSheet(onDismiss = { showSheet = false }, forPlayback = true)
+
+    SettingsSection(
+        title = stringResource(Res.string.settings_playback_section_stream_auto_play),
+        isTablet = isTablet,
+    ) {
+        SettingsGroup(isTablet = isTablet) {
+            SettingsNavigationRow(
+                title = stringResource(Res.string.autoplay_profile_title),
+                description = "$current • " + stringResource(Res.string.autoplay_profile_summary),
+                isTablet = isTablet,
+                onClick = { showSheet = true },
+            )
         }
     }
 }

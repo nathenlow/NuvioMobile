@@ -81,6 +81,9 @@ internal class AutoSyncPlayerCoordinator(
         audioFallback.freeze()
     }
 
+    /** Moves the subtitle by [deltaMs] for audio sync; false when audio sync is not on this subtitle. */
+    fun nudgeAudioSync(deltaMs: Int): Boolean = audioFallback.shiftCoarse(deltaMs.toLong())
+
     fun dispose() {
         cancel()
         forgetLibassCopies()

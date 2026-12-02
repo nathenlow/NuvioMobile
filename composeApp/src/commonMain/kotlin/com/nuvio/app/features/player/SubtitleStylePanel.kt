@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -24,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -38,8 +43,13 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_auto_sync
+import nuvio.composeapp.generated.resources.compose_player_browse_back
+import nuvio.composeapp.generated.resources.compose_player_browse_hint
 import nuvio.composeapp.generated.resources.compose_player_capture_line
+import nuvio.composeapp.generated.resources.compose_player_collapse_lines
+import nuvio.composeapp.generated.resources.compose_player_expand_lines
 import nuvio.composeapp.generated.resources.compose_player_loading_lines
+import nuvio.composeapp.generated.resources.compose_player_nudge_hint
 import nuvio.composeapp.generated.resources.compose_player_no_subtitle_lines_found
 import nuvio.composeapp.generated.resources.compose_player_reload
 import nuvio.composeapp.generated.resources.compose_player_reset
@@ -55,6 +65,13 @@ import kotlinx.coroutines.isActive
 private const val STEPPER_HOLD_START_MS = 500L
 private const val STEPPER_HOLD_REPEAT_MS = 100L
 
+private fun subtitleHoldStepMs(heldMs: Long): Int = when {
+    heldMs >= 6_000L -> 1_000
+    heldMs >= 4_000L -> 500
+    heldMs >= 2_000L -> 250
+    else -> SUBTITLE_DELAY_STEP_MS
+}
+
 @Composable
 fun SubtitleStylePanel(
     style: SubtitleStyleState,
@@ -69,6 +86,7 @@ fun SubtitleStylePanel(
     onAutoSyncCapture: () -> Unit,
     onAutoSyncCueSelected: (SubtitleSyncCue) -> Unit,
     onAutoSyncReload: () -> Unit,
+    onAutoSyncNudge: (Int) -> Unit = {},
     supportsAssStyleCustomization: Boolean = false,
 ) {
     val sectionGap = if (isCompact) 12.dp else 16.dp
@@ -98,6 +116,17 @@ fun SubtitleStylePanel(
                         (subtitleDelayMs + SUBTITLE_DELAY_STEP_MS).coerceAtMost(SUBTITLE_DELAY_MAX_MS),
                     )
                 },
+                // Holding repeats, and steps bigger the longer it is held, so a minute is reachable.
+                onDecreaseHold = { heldMs ->
+                    onSubtitleDelayChanged(
+                        (subtitleDelayMs - subtitleHoldStepMs(heldMs)).coerceAtLeast(SUBTITLE_DELAY_MIN_MS),
+                    )
+                },
+                onIncreaseHold = { heldMs ->
+                    onSubtitleDelayChanged(
+                        (subtitleDelayMs + subtitleHoldStepMs(heldMs)).coerceAtMost(SUBTITLE_DELAY_MAX_MS),
+                    )
+                },
             )
             SubtitleTextAction(
                 label = stringResource(Res.string.compose_player_reset),
@@ -118,6 +147,7 @@ fun SubtitleStylePanel(
             onCapture = onAutoSyncCapture,
             onCueSelected = onAutoSyncCueSelected,
             onReload = onAutoSyncReload,
+            onNudge = onAutoSyncNudge,
         )
 
         Text(
@@ -258,13 +288,19 @@ private fun SubtitleAutoSyncSection(
     onCapture: () -> Unit,
     onCueSelected: (SubtitleSyncCue) -> Unit,
     onReload: () -> Unit,
+    onNudge: (Int) -> Unit,
 ) {
     val tokens = MaterialTheme.nuvio
     val capturedPositionMs = state.capturedPositionMs
+    // Moves the window of lines away from the captured moment, for subtitles that are minutes off.
+    var browseOffsetMs by remember(capturedPositionMs) { mutableStateOf(0L) }
+    var expanded by remember(capturedPositionMs) { mutableStateOf(false) }
+    val centerMs = ((capturedPositionMs ?: 0L) + browseOffsetMs).coerceAtLeast(0L)
+    val sortedCues = remember(state.cues) { state.cues.sortedBy { it.startTimeMs } }
     val nearestCues = if (capturedPositionMs == null) {
         emptyList()
     } else {
-        state.cues.sortedBy { abs(it.startTimeMs - capturedPositionMs) }.take(5)
+        sortedCues.sortedBy { abs(it.startTimeMs - centerMs) }.take(5).sortedBy { it.startTimeMs }
     }
 
     SubtitleStyleSection(title = stringResource(Res.string.compose_player_auto_sync)) {
@@ -279,6 +315,26 @@ private fun SubtitleAutoSyncSection(
                 enabled = selectedAddonSubtitle != null,
                 onClick = onCapture,
             )
+            if (capturedPositionMs != null && sortedCues.isNotEmpty()) {
+                SubtitleTextAction(
+                    label = stringResource(
+                        if (expanded) Res.string.compose_player_collapse_lines else Res.string.compose_player_expand_lines,
+                    ),
+                    onClick = { expanded = !expanded },
+                )
+            }
+        }
+
+        if (selectedAddonSubtitle != null) {
+            // Moves the whole subtitle by minutes, and audio sync then fine-tunes from there. For a
+            // subtitle that is further off than audio sync looks (about a minute).
+            SubtitleHelperText(stringResource(Res.string.compose_player_nudge_hint))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SubtitleTextAction(label = "-5m", onClick = { onNudge(-300_000) })
+                SubtitleTextAction(label = "-1m", onClick = { onNudge(-60_000) })
+                SubtitleTextAction(label = "+1m", onClick = { onNudge(60_000) })
+                SubtitleTextAction(label = "+5m", onClick = { onNudge(300_000) })
+            }
         }
 
         when {
@@ -298,38 +354,80 @@ private fun SubtitleAutoSyncSection(
                 )
             }
 
-            capturedPositionMs != null && nearestCues.isEmpty() -> {
+            capturedPositionMs != null && sortedCues.isEmpty() -> {
                 SubtitleHelperText(stringResource(Res.string.compose_player_no_subtitle_lines_found))
             }
         }
 
-        nearestCues.forEach { cue ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
-                    .clickable { onCueSelected(cue) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Text(
-                    text = formatCueTimestamp(cue.startTimeMs),
-                    color = tokens.colors.accent,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = cue.text,
-                    modifier = Modifier.weight(1f),
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+        if (capturedPositionMs != null && sortedCues.isNotEmpty()) {
+            SubtitleHelperText(stringResource(Res.string.compose_player_browse_hint))
+            SubtitleStyleStepper(
+                value = formatCueTimestamp(centerMs),
+                valueWidth = 72.dp,
+                onDecrease = { browseOffsetMs -= 10_000L },
+                onIncrease = { browseOffsetMs += 10_000L },
+                // Holding steps by a minute, then faster.
+                onDecreaseHold = { heldMs -> browseOffsetMs -= if (heldMs >= 3_000L) 300_000L else 60_000L },
+                onIncreaseHold = { heldMs -> browseOffsetMs += if (heldMs >= 3_000L) 300_000L else 60_000L },
+            )
+            if (browseOffsetMs != 0L) {
+                SubtitleTextAction(
+                    label = stringResource(Res.string.compose_player_browse_back),
+                    onClick = { browseOffsetMs = 0L },
                 )
             }
         }
+
+        if (expanded && capturedPositionMs != null) {
+            val nearestIndex = remember(sortedCues, centerMs) {
+                sortedCues.indices.minByOrNull { abs(sortedCues[it].startTimeMs - centerMs) } ?: 0
+            }
+            val listState = rememberLazyListState()
+            LaunchedEffect(nearestIndex) {
+                listState.scrollToItem((nearestIndex - 2).coerceAtLeast(0))
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxWidth().height(260.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(sortedCues.size) { index ->
+                    SubtitleCueRow(sortedCues[index], highlighted = index == nearestIndex, onClick = onCueSelected)
+                }
+            }
+        } else {
+            nearestCues.forEach { cue -> SubtitleCueRow(cue, highlighted = false, onClick = onCueSelected) }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleCueRow(cue: SubtitleSyncCue, highlighted: Boolean, onClick: (SubtitleSyncCue) -> Unit) {
+    val tokens = MaterialTheme.nuvio
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = if (highlighted) 0.16f else 0.06f))
+            .clickable { onClick(cue) }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = formatCueTimestamp(cue.startTimeMs),
+            color = tokens.colors.accent,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = cue.text,
+            modifier = Modifier.weight(1f),
+            color = Color.White,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
