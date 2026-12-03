@@ -213,6 +213,9 @@ internal fun SubtitleStyleStepper(
                 text = value,
                 color = Color.White,
                 style = MaterialTheme.typography.bodyMedium,
+                // A long delay such as +123.400s must grow the box, not wrap.
+                maxLines = 1,
+                softWrap = false,
             )
         }
         SubtitleStepperButton(

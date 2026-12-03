@@ -30,6 +30,96 @@
           "minOSVersion": "16.1"
         },
         {
+          "version": "1.0.0",
+          "buildVersion": "187",
+          "date": "2026-12-02T14:05:22Z",
+          "localizedDescription": "## Highlights\n\n- Auto-play profile: Settings > Advanced > Auto-play profile lets a profile pick the stream when playing automatically, for example to skip 4K on a screen that is not 4K.\n- Share a download or auto-play profile (with its markers) as a QR code. Scanning it opens the app, which says what kind of profile it is and asks before importing.\n- Subtitle delay: hold + or - to keep stepping, in bigger steps the longer you hold.\n- Subtitle Auto Sync capture: Show all lists every subtitle line, and a time stepper moves the window of lines for subtitles that are minutes off.\n- Synced with upstream cmp-rewrite, including its audio subtitle sync (this fork's earlier port is replaced by it), Usenet, and new translations.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v0.6.33...v1.0.0\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.0/nuvio-1.0.0-full-release.ipa",
+          "size": 86022474,
+          "sha256": "13431b8282ec92e8cd0bd965f61a62a14512732982a1d3f0c6e19e033a7b2d4f",
+          "minOSVersion": "16.1"
+        },
+        {
+          "version": "0.6.33",
+          "buildVersion": "186",
+          "date": "2026-11-28T06:25:08Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v0.6.32...v0.6.33\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v0.6.33/nuvio-0.6.33-full-release.ipa",
+          "size": 73174576,
+          "sha256": "dbe88351e648c7001e48330760d07a7eba365a597c3eafaa1221280cac4020e8",
+          "minOSVersion": "16.1"
+        },
+        {
+          "version": "0.6.32",
+          "buildVersion": "185",
+          "date": "2026-11-25T12:56:46Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v0.6.31...v0.6.32\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v0.6.32/nuvio-0.6.32-full-release.ipa",
+          "size": 73141829,
+          "sha256": "a98dd031fd08445b0da69c2c886b8917dfd10b4ea31b4b2d65b38fd139a446e2",
+          "minOSVersion": "16.1"
+        },
+        {
+          "version": "0.6.31",
+          "buildVersion": "184",
+          "date": "2026-11-25T08:59:37Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v0.6.30...v0.6.31\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v0.6.31/nuvio-0.6.31-full-release.ipa",
+          "size": 73154608,
+          "sha256": "09c44a2bcc5a3b6688c3972d24f29aeb129a0fc42334a979a293babfe5a0f27f",
+          "minOSVersion": "16.1"
+        },
+        {
+          "version": "0.6.30",
+          "buildVersion": "183",
+          "date": "2026-11-25T07:43:00Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v0.6.29...v0.6.30\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v0.6.30/nuvio-0.6.30-full-release.ipa",
+          "size": 73151559,
+          "sha256": "246d28260da0556bf6b5dac90e21374e27b1aac50ec622611c3d9eccbd6ac8d7",
+          "minOSVersion": "16.1"
+        },
+        {
+          "version": "0.6.29",
+          "buildVersion": "182",
+          "date": "2026-11-24T19:04:02Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v0.6.28...v0.6.29\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v0.6.29/nuvio-0.6.29-full-release.ipa",
+          "size": 72793610,
+          "sha256": "f139145a5770e9756dbc28ba19c1fb4e0e9dcf6d3c17b47fc4d534aa9d767eb3",
+          "minOSVersion": "16.1"
+        },
+        {
+          "version": "0.6.28",
+          "buildVersion": "181",
+          "date": "2026-11-24T18:45:04Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v0.6.27...v0.6.28\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v0.6.28/nuvio-0.6.28-full-release.ipa",
+          "size": 72793608,
+          "sha256": "73d5dd93f95c9b57c7876049e3bbf622c36ecb777215fcada0ad1d0f11d4e90d",
+          "minOSVersion": "16.1"
+        },
+        {
+          "version": "0.6.27",
+          "buildVersion": "180",
+          "date": "2026-11-21T13:16:38Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v0.6.26...v0.6.27\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v0.6.27/nuvio-0.6.27-full-release.ipa",
+          "size": 72750084,
+          "sha256": "108602486aa7fc86febc0336228fe0abc330da7f041e813b30ce1012af6e12f8",
+          "minOSVersion": "16.1"
+        },
+        {
+          "version": "0.6.26",
+          "buildVersion": "179",
+          "date": "2026-11-21T12:48:33Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v0.6.25...v0.6.26\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v0.6.26/nuvio-0.6.26-full-release.ipa",
+          "size": 72750378,
+          "sha256": "794599f20dbf82bd6cf6a84e289fe045480fde3b275c0c8aec68b86b9cbc3d64",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "0.6.25",
           "buildVersion": "178",
           "date": "2026-11-18T18:12:50Z",
