@@ -14,6 +14,7 @@ import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.servers.ServerPlayback
 import com.nuvio.app.features.servers.serverPlaybackMessage
 import com.nuvio.app.features.streams.StreamBehaviorHints
+import com.nuvio.app.features.streams.DOWNLOADED_ADDON_ID
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
 import com.nuvio.app.features.streams.YouTubeStreamResolver
@@ -381,7 +382,9 @@ internal fun PlayerScreenRuntime.switchToSource(
     // A newer engine session has already replaced it; otherwise the source it played is left.
     UsenetPlayback.release(activeSourceUrl)
     val currentVideoId = activeVideoId
-    if (saveForReuse && playerSettingsUiState.streamReuseLastLinkEnabled && currentVideoId != null) {
+    if (saveForReuse && stream.addonId != DOWNLOADED_ADDON_ID &&
+        playerSettingsUiState.streamReuseLastLinkEnabled && currentVideoId != null
+    ) {
         saveDirectStreamForReuse(stream, url, currentVideoId, activeSeasonNumber, activeEpisodeNumber)
     }
     externalSubtitles = stream.externalSubtitles

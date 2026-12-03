@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -28,6 +30,7 @@ import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.streams.matchesDownload
+import com.nuvio.app.features.streams.rememberDownloadedFileStream
 import com.nuvio.app.features.streams.LocalStreamSizeLabelFormat
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.streams.StreamCard
@@ -66,13 +69,19 @@ internal fun PlayerStreamList(
         StreamBadgeSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
     val allStreams = streamsUiState.allStreams
-    // The stream that was downloaded for this title goes first.
-    val streams = remember(allStreams, downloadedItem) {
-        val match = downloadedItem?.let { item -> allStreams.firstOrNull { it.matchesDownload(item) } }
-        if (match == null) allStreams else listOf(match) + allStreams.filterNot { it === match }
-    }
-    val downloadedStream = remember(allStreams, downloadedItem) {
+    val downloadedFile = rememberDownloadedFileStream(downloadedItem)
+    val downloadedStream = downloadedFile ?: remember(allStreams, downloadedItem) {
         downloadedItem?.let { item -> allStreams.firstOrNull { it.matchesDownload(item) } }
+    }
+    // The saved file is listed first as the Downloaded add-on; without it, the stream it was
+    // downloaded from goes first.
+    val streams = remember(allStreams, downloadedItem, downloadedFile) {
+        val match = downloadedItem?.let { item -> allStreams.firstOrNull { it.matchesDownload(item) } }
+        when {
+            downloadedFile != null -> listOf(downloadedFile) + allStreams.filterNot { it === match }
+            match == null -> allStreams
+            else -> listOf(match) + allStreams.filterNot { it === match }
+        }
     }
     val downloadedLabel = if (downloadedItem?.status == DownloadStatus.Completed) {
         stringResource(Res.string.streams_downloaded_label)
@@ -155,22 +164,36 @@ internal fun PlayerStreamList(
                     // Playing the saved file shows no stream link, so it counts as playing the
                     // downloaded stream.
                     val isPlaying = index == currentStreamIndex || (isDownloaded && playingSavedFile)
-                    StreamCard(
-                        stream = stream,
-                        enabled = stream.isSelectableForPlayback(debridSettings.canResolvePlayableLinks),
-                        appendInstantServiceToDefaultName = debridSettings.canResolvePlayableLinks &&
-                            !debridSettings.hasCustomStreamFormatting,
-                        showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
-                        showAddonLogo = streamBadgeSettings.showAddonLogo,
-                        badgePlacement = streamBadgeSettings.badgePlacement,
-                        isCurrent = isPlaying || isDownloaded,
-                        currentLabel = when {
-                            isPlaying -> currentLabel
-                            else -> downloadedLabel
-                        },
-                        secondaryLabel = if (isPlaying && isDownloaded) downloadedLabel else null,
-                        onClick = { onStreamSelected(stream) },
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // The saved file and each add-on's streams are told apart by a heading.
+                        if (index == 0 || streams[index - 1].addonName != stream.addonName) {
+                            Text(
+                                text = stream.addonName,
+                                modifier = Modifier.padding(start = 4.dp, top = if (index == 0) 0.dp else 8.dp),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = Color.White.copy(alpha = 0.9f),
+                            )
+                        }
+                        StreamCard(
+                            stream = stream,
+                            enabled = stream.isSelectableForPlayback(debridSettings.canResolvePlayableLinks),
+                            appendInstantServiceToDefaultName = debridSettings.canResolvePlayableLinks &&
+                                !debridSettings.hasCustomStreamFormatting,
+                            showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
+                            showAddonLogo = streamBadgeSettings.showAddonLogo,
+                            badgePlacement = streamBadgeSettings.badgePlacement,
+                            isCurrent = isPlaying || isDownloaded,
+                            currentLabel = when {
+                                isPlaying -> currentLabel
+                                else -> downloadedLabel
+                            },
+                            secondaryLabel = if (isPlaying && isDownloaded) downloadedLabel else null,
+                            onClick = { onStreamSelected(stream) },
+                        )
+                    }
                 }
                 if (streamsUiState.isAnyLoading) {
                     item {

@@ -73,6 +73,7 @@ import com.nuvio.app.core.ui.featherArtwork
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadStatus
+import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -727,6 +728,7 @@ internal fun StreamList(
             } else group
         }
     }
+    val downloadedFile = rememberDownloadedFileStream(downloadedItem)
     val downloadedLabel = if (downloadedItem?.status == DownloadStatus.Completed) {
         stringResource(Res.string.streams_downloaded_label)
     } else {
@@ -788,7 +790,28 @@ internal fun StreamList(
                 }
             }
         }
-        downloadedStream?.let { stream ->
+        downloadedFile?.let { stream ->
+            item(key = "downloaded_file") {
+                Column {
+                    StreamSectionHeader(
+                        addonName = stream.addonName,
+                        isLoading = false,
+                        fetchingText = fetchingText,
+                    )
+                    StreamCard(
+                        stream = stream,
+                        enabled = true,
+                        appendInstantServiceToDefaultName = false,
+                        showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
+                        showAddonLogo = false,
+                        badgePlacement = streamBadgeSettings.badgePlacement,
+                        onClick = { onStreamSelected(stream, resumePositionMs, resumeProgressFraction) },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+        }
+        downloadedStream?.takeIf { downloadedFile == null }?.let { stream ->
             item(key = "downloaded_stream") {
                 Column {
                     StreamCard(
@@ -825,7 +848,7 @@ internal fun StreamList(
                     streamSection(
                         sectionKey = streamSectionRenderKey(groupIndex = groupIndex, group = group),
                         group = group,
-                        showHeader = uiState.selectedFilter == null,
+                        showHeader = true,
                         debridEnabled = debridEnabled,
                         appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
                         showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
@@ -1237,6 +1260,32 @@ private fun FooterLoadingBlock(
             ),
             color = MaterialTheme.colorScheme.primary,
         )
+    }
+}
+
+/** The id of the fake add-on that lists a saved file on the stream selection. */
+const val DOWNLOADED_ADDON_ID = "nuvio.downloaded"
+
+/** The saved file of [item] as a stream, which plays from the device instead of streaming. */
+internal fun DownloadItem.toDownloadedStream(localFileUri: String, addonName: String): StreamItem = StreamItem(
+    name = streamTitle.ifBlank { title },
+    description = streamSubtitle,
+    url = localFileUri,
+    addonName = addonName,
+    addonId = DOWNLOADED_ADDON_ID,
+    externalSubtitles = DownloadSubtitles.localSubtitles(localFileUri)
+        .also { DownloadSubtitles.retryIfIncomplete(this, localFileUri) },
+    behaviorHints = StreamBehaviorHints(filename = fileName, videoSize = totalBytes),
+)
+
+/** The saved file of [item] when it can be played, as a stream of the fake Downloaded add-on. */
+@Composable
+internal fun rememberDownloadedFileStream(item: DownloadItem?): StreamItem? {
+    val addonName = stringResource(Res.string.provider_downloaded)
+    return remember(item, addonName) {
+        item?.takeIf { it.status == DownloadStatus.Completed }?.let { saved ->
+            DownloadsRepository.playableLocalFileUri(saved)?.let { saved.toDownloadedStream(it, addonName) }
+        }
     }
 }
 
