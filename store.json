@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.2",
+          "buildVersion": "189",
+          "date": "2026-12-03T06:29:39Z",
+          "localizedDescription": "## Highlights\n\n- Subtitle delay no longer stops at 60 seconds. You can keep stepping, or hold + or - to go faster, and the delay box grows for values like +221.600s.\n- store.json now lists every release again, so AltStore and SideStore can install earlier versions as well.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.1...v1.0.2\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.2/nuvio-1.0.2-full-release.ipa",
+          "size": 86024758,
+          "sha256": "5ca6bb5558a96efd897c73bebe63468b3ac204d398688b49f904c58d52e4cfca",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.0.1",
           "buildVersion": "188",
           "date": "2026-12-03T05:44:14Z",
