@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.1",
+          "buildVersion": "188",
+          "date": "2026-12-03T05:44:14Z",
+          "localizedDescription": "## Highlights\n\n- Downloaded group in stream selection: a title with a finished download lists its saved file first, under its own Downloaded heading, on the details page and in the player's Sources panel. Tapping it plays the file from the device (with its saved subtitles) instead of streaming. It only shows when a download exists.\n- Addon headings now stay visible when you filter the stream list to one addon, and the player's Sources panel groups streams under their addon names.\n- README lists everything this fork adds over the original Nuvio.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.0...v1.0.1\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.1/nuvio-1.0.1-full-release.ipa",
+          "size": 86025647,
+          "sha256": "99f22ac33e5aba9af26b8e742275c81394392af59c7540476b759f5fbe9ba02c",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "0.6.25",
           "buildVersion": "178",
           "date": "2026-11-18T18:12:50Z",
