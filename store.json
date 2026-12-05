@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.4",
+          "buildVersion": "191",
+          "date": "2026-12-05T19:07:52Z",
+          "localizedDescription": "## Highlights\n\n- AutoSync now works for downloaded files. It uses the file's embedded subtitles as the timing reference, the same as a stream, so a downloaded episode no longer ends up \"In progress\" or \"Failed\".\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.3...v1.0.4\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.4/nuvio-1.0.4-full-release.ipa",
+          "size": 86800905,
+          "sha256": "a423e0cfb8ee49e256c3e45ba88c2bd33fa2e85668a2d5f7ea728873d222118c",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.3",
           "buildVersion": "190",
           "date": "2026-12-05T16:50:56Z",
