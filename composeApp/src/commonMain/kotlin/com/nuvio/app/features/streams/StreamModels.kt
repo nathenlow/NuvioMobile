@@ -17,6 +17,8 @@ data class StreamSubtitle(
      * ordinary tracks.
      */
     val fromAddon: Boolean = false,
+    /** For a saved add-on subtitle: the address it was downloaded from, so a live add-on result for it is not listed twice. */
+    val sourceUrl: String? = null,
 )
 
 data class StreamItem(

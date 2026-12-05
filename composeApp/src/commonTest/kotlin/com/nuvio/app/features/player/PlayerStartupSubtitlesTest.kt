@@ -61,4 +61,25 @@ class PlayerStartupSubtitlesTest {
         )
         assertEquals(listOf("file:///d/0.srt"), merged.map { it.url })
     }
+
+    @Test
+    fun liveAddonResultsJoinSavedOnesWithoutListingASavedOneTwice() {
+        val live = listOf(
+            AddonSubtitle(id = "a", url = "https://addon.example/saved.vtt", language = "en", display = "English"),
+            AddonSubtitle(id = "b", url = "https://addon.example/new.vtt", language = "en", display = "English 2"),
+        )
+        val merged = mergeStreamAndAddonSubtitles(
+            addonSubtitles = live,
+            streamSubtitles = listOf(
+                StreamSubtitle(
+                    url = "file:///d/0.vtt",
+                    language = "en",
+                    name = "English",
+                    fromAddon = true,
+                    sourceUrl = "https://addon.example/saved.vtt",
+                ),
+            ),
+        )
+        assertEquals(listOf("file:///d/0.vtt", "https://addon.example/new.vtt"), merged.map { it.url })
+    }
 }

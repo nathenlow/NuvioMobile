@@ -29,6 +29,10 @@ internal fun mergeStreamAndAddonSubtitles(
     // with the add-ons', so choosing one lets AutoSync line it up.
     val remoteStreamSubtitles = streamSubtitles.filter { !it.url.isLocalSubtitleUri() || it.fromAddon }
     if (remoteStreamSubtitles.isEmpty()) return addonSubtitles
-    return (remoteStreamSubtitles.map { it.toAddonSubtitle() } + addonSubtitles)
+    // A download plays with its saved add-on subtitles and the add-ons' live results; a live result that
+    // was saved is the saved one.
+    val savedSources = remoteStreamSubtitles.mapNotNull { it.sourceUrl }.toSet()
+    val liveOnly = addonSubtitles.filterNot { it.url in savedSources }
+    return (remoteStreamSubtitles.map { it.toAddonSubtitle() } + liveOnly)
         .distinctBy { "${it.id}|${it.url}" }
 }

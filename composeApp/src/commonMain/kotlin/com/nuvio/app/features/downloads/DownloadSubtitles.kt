@@ -109,7 +109,7 @@ internal object DownloadSubtitles {
         val storage = DownloadSubtitleStorage(localVideoUri)
         return readManifest(storage).tracks.mapNotNull { track ->
             val uri = storage.localFileUri(track.fileName) ?: return@mapNotNull null
-            StreamSubtitle(url = uri, language = track.language, name = track.name, fromAddon = track.fromAddon)
+            StreamSubtitle(url = uri, language = track.language, name = track.name, fromAddon = track.fromAddon, sourceUrl = track.sourceUrl)
         }
     }
 

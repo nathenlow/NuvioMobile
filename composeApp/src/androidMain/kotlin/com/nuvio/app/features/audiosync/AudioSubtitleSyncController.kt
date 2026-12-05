@@ -385,7 +385,7 @@ internal class AudioSubtitleSyncController(
         val path = uri?.path.orEmpty().lowercase()
         val unavailable = when {
             localEngine -> "not used for torrent streams (would slow playback)"
-            uri == null || (uri.scheme != "http" && uri.scheme != "https") -> "not available for this stream"
+            uri == null || uri.scheme !in setOf("http", "https", "file") -> "not available for this stream"
             path.endsWith(".m3u8") || path.endsWith(".mpd") -> "not available for playlist streams"
             else -> null
         }

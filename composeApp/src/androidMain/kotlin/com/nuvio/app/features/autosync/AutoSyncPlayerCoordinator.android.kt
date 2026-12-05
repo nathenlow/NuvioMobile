@@ -125,7 +125,7 @@ internal class AutoSyncPlayerCoordinator(
         AutoSyncPreferencesRepository.ensureLoaded()
         if (decideAutoSyncStart(AutoSyncPreferencesRepository.preferredSubtitleAutoSyncOnStart.value) ==
             AutoSyncStartAction.ATTACH_ORIGINAL ||
-            !(sourceUrl.startsWith("https://", true) || sourceUrl.startsWith("http://", true))
+            !isSyncableSource(sourceUrl)
         ) {
             fallbackAttach(url)
             return
