@@ -4,6 +4,8 @@ import SwiftUI
 @main
 struct DownloadsWidgetBundle: WidgetBundle {
     var body: some Widget {
-        DownloadsLiveActivityWidget()
+        if #available(iOSApplicationExtension 16.1, *) {
+            DownloadsLiveActivityWidget()
+        }
     }
 }

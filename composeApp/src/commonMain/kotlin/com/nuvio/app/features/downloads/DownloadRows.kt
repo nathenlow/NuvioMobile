@@ -81,6 +81,7 @@ internal fun ActiveDownloadRow(
                 StatusText(
                     text = item.errorMessage ?: stringResource(Res.string.downloads_status_failed),
                     color = tokens.colors.danger,
+                    maxLines = 8,
                 )
             } else if (queued && item.status == DownloadStatus.Downloading) {
                 StatusText(text = stringResource(Res.string.downloads_status_queued))
@@ -319,12 +320,13 @@ private fun MoreActionsButton(onClick: () -> Unit) {
 private fun StatusText(
     text: String,
     color: Color = MaterialTheme.nuvio.colors.textMuted,
+    maxLines: Int = 1,
 ) {
     Text(
         text = text,
         style = MaterialTheme.nuvioTypeScale.bodySm,
         color = color,
-        maxLines = 1,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
     )
 }

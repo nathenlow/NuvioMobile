@@ -3,6 +3,11 @@ package com.nuvio.app.features.downloads
 import kotlin.concurrent.AtomicInt
 import kotlin.concurrent.AtomicReference
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,11 +22,13 @@ import platform.Foundation.NSLock
 import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSHomeDirectory
 import platform.Foundation.NSMutableURLRequest
+import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSString
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState
+import platform.UIKit.UIDevice
 import platform.Foundation.NSURLErrorCancelled
 import platform.Foundation.NSURLRequestReloadIgnoringLocalCacheData
 import platform.Foundation.NSURLSession
@@ -40,6 +47,8 @@ import platform.Foundation.setValue
 import platform.Foundation.stringWithContentsOfFile
 import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.writeToFile
+import platform.UserNotifications.UNAuthorizationOptionAlert
+import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotificationRequest
 import platform.UserNotifications.UNNotificationSound
@@ -86,9 +95,23 @@ internal object IosBackgroundDownloads {
     private val pumpsInFlight = AtomicInt(0)
     private val deferredHandler = AtomicReference<(() -> Unit)?>(null)
 
+    /**
+     * On iOS 15 the system's background download service does not let this app read the finished
+     * file ("you don't have permission"), so there downloads run in the app itself and a silent
+     * audio loop (see DownloadsKeepAlive in Swift) keeps the app running with the screen off.
+     */
+    private val usesInAppSession: Boolean =
+        (UIDevice.currentDevice.systemVersion.substringBefore('.').toIntOrNull() ?: 16) < 16
+
     val session: NSURLSession by lazy {
-        val configuration = NSURLSessionConfiguration.backgroundSessionConfigurationWithIdentifier(SESSION_IDENTIFIER).apply {
-            sessionSendsLaunchEvents = true
+        val configuration = (
+            if (usesInAppSession) {
+                NSURLSessionConfiguration.defaultSessionConfiguration
+            } else {
+                NSURLSessionConfiguration.backgroundSessionConfigurationWithIdentifier(SESSION_IDENTIFIER)
+            }
+        ).apply {
+            if (!usesInAppSession) sessionSendsLaunchEvents = true
             allowsCellularAccess = true
             timeoutIntervalForRequest = REQUEST_TIMEOUT_SECONDS
             timeoutIntervalForResource = RESOURCE_TIMEOUT_SECONDS
@@ -145,6 +168,7 @@ internal object IosBackgroundDownloads {
     fun start(request: DownloadPlatformRequest, handlers: IosDownloadCallbacks) {
         val fileName = request.destinationFileName
         updateMap(callbacks) { it + (fileName to handlers) }
+        requestNotificationPermissionOnce()
         // A partial file left by the earlier in-app downloader is not used any more.
         removePathIfExists("${downloadsDirectoryPath()}/$fileName.part")
 
@@ -191,6 +215,19 @@ internal object IosBackgroundDownloads {
         runPumpPass()
     }
 
+    /** Tells the Swift side whether a download is running, so it can keep the app awake (iOS 15 only). */
+    private fun publishKeepAlive() {
+        if (!usesInAppSession) return
+        val active = markerNames("active").isNotEmpty()
+        dispatch_async(dispatch_get_main_queue()) {
+            NSNotificationCenter.defaultCenter.postNotificationName(
+                aName = "NuvioDownloadsKeepAlive",
+                `object` = null,
+                userInfo = mapOf<Any?, Any?>("active" to active),
+            )
+        }
+    }
+
     private fun runPumpPass() {
         session.getTasksWithCompletionHandler { _, _, downloadTasks ->
             try {
@@ -206,6 +243,7 @@ internal object IosBackgroundDownloads {
                 } else {
                     pumpsInFlight.decrementAndGet()
                     runDeferredHandlerIfIdle()
+                    publishKeepAlive()
                 }
             }
         }
@@ -277,6 +315,65 @@ internal object IosBackgroundDownloads {
             val running = markerNames("active").mapNotNull { readItem(it) }.map { it.copy(status = DownloadStatus.Downloading) }
             DownloadsLiveStatusPlatform.onBackgroundItems(running)
         }
+    }
+
+    private val progressMilestones = AtomicReference<Map<String, Int>>(emptyMap())
+
+    /**
+     * iOS 15 has no Live Activity, so a download shows as one quiet notification that is replaced at
+     * the start and at every quarter, only while the app is out of sight. The system would pop a
+     * banner for every change, so it is not updated more often than that.
+     */
+    fun reportProgressNotification(fileName: String, writtenBytes: Long, totalBytes: Long?) {
+        if (!usesInAppSession) return
+        val total = totalBytes?.takeIf { it > 0L } ?: return
+        val percent = (writtenBytes * 100L / total).toInt().coerceIn(0, 100)
+        // The finished notification takes over at the end.
+        if (percent >= 100) return
+        val milestone = percent / 25
+        val last = progressMilestones.value[fileName]
+        if (last != null && milestone <= last) return
+        updateMap(progressMilestones) { it + (fileName to milestone) }
+        val item = readItem(fileName) ?: return
+        val shownPercent = milestone * 25
+        dispatch_async(dispatch_get_main_queue()) {
+            if (UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive) return@dispatch_async
+            val content = UNMutableNotificationContent().apply {
+                setTitle("Downloading")
+                setBody(
+                    listOfNotNull(item.title, item.episodeTitle?.takeIf { it.isNotBlank() }).joinToString(" · ") +
+                        " — $shownPercent%",
+                )
+            }
+            val request = UNNotificationRequest.requestWithIdentifier(
+                identifier = "nuvio.download.progress.${item.id}",
+                content = content,
+                trigger = null,
+            )
+            UNUserNotificationCenter.currentNotificationCenter().addNotificationRequest(request, withCompletionHandler = null)
+        }
+    }
+
+    private fun clearProgressNotification(fileName: String, item: DownloadItem?) {
+        updateMap(progressMilestones) { it - fileName }
+        if (item == null) return
+        UNUserNotificationCenter.currentNotificationCenter()
+            .removeDeliveredNotificationsWithIdentifiers(listOf("nuvio.download.progress.${item.id}"))
+    }
+
+    private var notificationPermissionRequested = false
+
+    /**
+     * The "Download complete" notification is dropped silently unless the user has allowed
+     * notifications, and nothing else asks for that in a fresh install, so ask when a download starts.
+     * iOS only shows the prompt once; later calls just report the earlier answer.
+     */
+    private fun requestNotificationPermissionOnce() {
+        if (notificationPermissionRequested) return
+        notificationPermissionRequested = true
+        UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(
+            options = UNAuthorizationOptionAlert or UNAuthorizationOptionSound,
+        ) { _, _ -> }
     }
 
     /** A local notification for a download that finished while the app was away. */
@@ -402,12 +499,22 @@ internal object IosBackgroundDownloads {
 
     fun succeed(fileName: String, destination: String) {
         val size = fileSizeOrNull(destination)
+        val finishedItem = readItem(fileName)
+        clearProgressNotification(fileName, finishedItem)
         removePathIfExists(statePath(fileName, "resume"))
         removePathIfExists(statePath(fileName, "active"))
         val handlers = callbacks.value[fileName]
         if (handlers != null) {
             updateMap(callbacks) { it - fileName }
             handlers.onSuccess(fileUri(destination), size)
+            // The app is alive but may be in the background (iOS 15 keeps it running): say so.
+            if (finishedItem != null) {
+                dispatch_async(dispatch_get_main_queue()) {
+                    if (UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateActive) {
+                        postFinishedNotification(finishedItem)
+                    }
+                }
+            }
         } else {
             // The app was away: leave the outcome for it to pick up on its next start, and fetch the
             // subtitles and pictures now if the network allows.
@@ -426,6 +533,7 @@ internal object IosBackgroundDownloads {
     }
 
     fun fail(fileName: String, message: String) {
+        clearProgressNotification(fileName, readItem(fileName))
         removePathIfExists(statePath(fileName, "active"))
         val handlers = callbacks.value[fileName]
         if (handlers != null) {
@@ -516,6 +624,7 @@ private class IosDownloadSessionDelegate : NSObject(), NSURLSessionDownloadDeleg
         lastReportedBytes[fileName] = totalBytesWritten
         lastReportedAt[fileName] = now
         handlers.onProgress(totalBytesWritten, total)
+        IosBackgroundDownloads.reportProgressNotification(fileName, totalBytesWritten, total)
     }
 
     override fun URLSession(
@@ -533,12 +642,30 @@ private class IosDownloadSessionDelegate : NSObject(), NSURLSessionDownloadDeleg
         }
         // The system deletes its temporary file when this returns, so the file is moved right here.
         val destination = "${downloadsDirectoryPath()}/$fileName"
-        val source = didFinishDownloadingToURL.path
+        val destinationUrl = NSURL.fileURLWithPath(destination)
         removePathIfExists(destination)
-        val moved = source != null &&
-            NSFileManager.defaultManager.moveItemAtPath(srcPath = source, toPath = destination, error = null)
+        var failureReason: String? = null
+        var moved = memScoped {
+            val error = alloc<ObjCObjectVar<NSError?>>()
+            val ok = NSFileManager.defaultManager.moveItemAtURL(srcURL = didFinishDownloadingToURL, toURL = destinationUrl, error = error.ptr)
+            if (!ok) failureReason = "move: " + error.value?.localizedDescription
+            ok
+        }
         if (!moved) {
-            IosBackgroundDownloads.fail(fileName, "Failed to finalize download file")
+            // A copy works where a move is refused (for example across volumes).
+            moved = memScoped {
+                val error = alloc<ObjCObjectVar<NSError?>>()
+                val ok = NSFileManager.defaultManager.copyItemAtURL(srcURL = didFinishDownloadingToURL, toURL = destinationUrl, error = error.ptr)
+                if (!ok && error.value != null) failureReason = failureReason + " | copy: " + error.value?.localizedDescription
+                ok
+            }
+        }
+        if (!moved) {
+            IosBackgroundDownloads.fail(
+                fileName,
+                "Failed to finalize download file" + (failureReason?.let { ": $it" } ?: "") +
+                    " {" + describeTemporaryFile(didFinishDownloadingToURL.path) + "}",
+            )
             return
         }
         IosBackgroundDownloads.succeed(fileName, destination)
@@ -553,7 +680,7 @@ private class IosDownloadSessionDelegate : NSObject(), NSURLSessionDownloadDeleg
         (error.userInfo[NSURLSessionDownloadTaskResumeData] as? NSData)?.let {
             IosBackgroundDownloads.saveResumeData(fileName, it)
         }
-        IosBackgroundDownloads.fail(fileName, error.localizedDescription)
+        IosBackgroundDownloads.fail(fileName, "${error.localizedDescription} [${error.domain} ${error.code}]")
     }
 
     override fun URLSessionDidFinishEventsForBackgroundURLSession(session: NSURLSession) {
@@ -570,3 +697,24 @@ private fun stateDirectoryPath(): String {
 }
 
 private fun fileUri(path: String): String = NSURL.fileURLWithPath(path).absoluteString ?: "file://$path"
+
+
+/** Facts about the temporary file iOS handed over, shown with a failed move so the cause can be seen. */
+@OptIn(ExperimentalForeignApi::class)
+private fun describeTemporaryFile(path: String?): String {
+    if (path == null) return "no path"
+    val fm = NSFileManager.defaultManager
+    val attrs = fm.attributesOfItemAtPath(path, error = null)
+    val folder = path.substringBeforeLast('/')
+    return listOf(
+        "dir=" + folder.substringAfter("Application/", folder),
+        "exists=" + fm.fileExistsAtPath(path),
+        "readable=" + fm.isReadableFileAtPath(path),
+        "owner=" + attrs?.get("NSFileOwnerAccountName"),
+        "perm=" + attrs?.get("NSFilePosixPermissions"),
+        "prot=" + attrs?.get("NSFileProtectionKey"),
+        "dirWritable=" + fm.isWritableFileAtPath(folder),
+        "docsWritable=" + fm.isWritableFileAtPath(downloadsDirectoryPath()),
+        "dataAvail=" + UIApplication.sharedApplication.protectedDataAvailable,
+    ).joinToString(" ")
+}

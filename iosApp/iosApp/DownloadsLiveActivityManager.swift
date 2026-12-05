@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 #if canImport(ActivityKit) && os(iOS) && !targetEnvironment(macCatalyst)
 import ActivityKit
 #endif
@@ -14,6 +15,7 @@ final class DownloadsLiveActivityManager {
     private init() {}
 
     func start() {
+        DownloadsKeepAlive.shared.start()
         guard observer == nil else { return }
 
         observer = NotificationCenter.default.addObserver(
@@ -144,4 +146,82 @@ private struct DownloadsLiveStatusPayload: Decodable {
     let status: String
     let totalBytes: Int64?
     let moreCount: Int?
+}
+
+/// iOS 15 only. The system's background download service does not let the app read its finished files
+/// there, so downloads run inside the app. A silent audio loop (the app already has the audio
+/// background mode) stops iOS from suspending it while a download is running.
+final class DownloadsKeepAlive {
+    static let shared = DownloadsKeepAlive()
+
+    private var started = false
+    private var wanted = false
+    private var player: AVAudioPlayer?
+
+    private init() {}
+
+    func start() {
+        if #available(iOS 16.0, *) { return }
+        guard !started else { return }
+        started = true
+
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("NuvioDownloadsKeepAlive"),
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            self?.wanted = (notification.userInfo?["active"] as? Bool) ?? false
+            self?.update()
+        }
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.update()
+        }
+    }
+
+    private func update() {
+        if wanted {
+            play()
+        } else {
+            player?.stop()
+            player = nil
+        }
+    }
+
+    private func play() {
+        if let player, player.isPlaying { return }
+        let session = AVAudioSession.sharedInstance()
+        // A video that is playing has the session set up already: leave it as it is.
+        if session.category != .playback {
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        }
+        try? session.setActive(true)
+
+        guard let data = Self.silentWav,
+              let created = try? AVAudioPlayer(data: data, fileTypeHint: AVFileType.wav.rawValue) else { return }
+        created.numberOfLoops = -1
+        created.volume = 0
+        created.prepareToPlay()
+        created.play()
+        player = created
+    }
+
+    /// One second of silence, 8 kHz, 16-bit, mono.
+    private static let silentWav: Data? = {
+        let sampleRate: UInt32 = 8000
+        let dataSize: UInt32 = sampleRate * 2
+        var wav = Data()
+        func append32(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) } }
+        func append16(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) } }
+        wav.append(contentsOf: Array("RIFF".utf8)); append32(36 + dataSize)
+        wav.append(contentsOf: Array("WAVE".utf8))
+        wav.append(contentsOf: Array("fmt ".utf8)); append32(16)
+        append16(1); append16(1); append32(sampleRate); append32(sampleRate * 2); append16(2); append16(16)
+        wav.append(contentsOf: Array("data".utf8)); append32(dataSize)
+        wav.append(Data(count: Int(dataSize)))
+        return wav
+    }()
 }

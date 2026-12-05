@@ -383,7 +383,9 @@ final class MPVPlayerViewController: UIViewController {
         metalLayer.contentsScale = view.window?.screen.nativeScale ?? UIScreen.main.nativeScale
         metalLayer.framebufferOnly = true
         metalLayer.backgroundColor = UIColor.black.cgColor
-        metalLayer.wantsExtendedDynamicRangeContent = true
+        if #available(iOS 16.0, *) {
+            metalLayer.wantsExtendedDynamicRangeContent = true
+        }
         metalLayer.anchorPoint = CGPoint(x: 0, y: 0)
         metalLayer.position = .zero
         let pip = PlayerPictureInPictureController(owner: self, metalLayer: metalLayer)
@@ -804,7 +806,9 @@ final class MPVPlayerViewController: UIViewController {
         saturation: Int,
         gamma: Int
     ) {
-        metalLayer.wantsExtendedDynamicRangeContent = extendedDynamicRange
+        if #available(iOS 16.0, *) {
+            metalLayer.wantsExtendedDynamicRangeContent = extendedDynamicRange
+        }
         guard mpv != nil else { return }
 
         setStringProperty("hwdec", hardwareDecoder)
