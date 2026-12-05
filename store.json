@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.3",
+          "buildVersion": "190",
+          "date": "2026-12-05T16:50:56Z",
+          "localizedDescription": "## Highlights\n\n- Downloaded episodes now get addon subtitles too. Saved subtitles and fresh addon results are both listed, without duplicates.\n- AutoSync and audio sync now run when you play a downloaded file, not only a stream. Audio sync still needs \"Sync subtitles to audio\" turned on in Settings, and it matches the audio because a local file has no embedded subtitle timeline to compare with.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.2...v1.0.3\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.3/nuvio-1.0.3-full-release.ipa",
+          "size": 86059347,
+          "sha256": "a204181b5bdd589536f66191373048bc751d58cab7d08d2b3e139067d8f20c1e",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.2",
           "buildVersion": "189",
           "date": "2026-12-03T06:29:39Z",
