@@ -118,6 +118,11 @@ private final class AudioSyncSpotDecoder {
         minSpotMs: Int64,
         sink: any AudioSyncNativePcmSink
     ) -> AudioSyncNativeSpotResult {
+        // A saved file costs no data, and seeking inside it can read far past a spot, so the byte budget
+        // that protects a metered connection does not apply.
+        let isLocalFile = URL(string: url)?.isFileURL == true
+        let maxBytes = isLocalFile ? Int64.max : maxBytes
+        let targetBytes = isLocalFile ? Int64.max : targetBytes
         var formatContext: UnsafeMutablePointer<AVFormatContext>?
         var options: OpaquePointer?
         let userAgent = headers.first { $0.key.caseInsensitiveCompare("User-Agent") == .orderedSame }?.value
@@ -128,7 +133,9 @@ private final class AudioSyncSpotDecoder {
         if !headerText.isEmpty { av_dict_set(&options, "headers", headerText, 0) }
         if let userAgent { av_dict_set(&options, "user_agent", userAgent, 0) }
         av_dict_set(&options, "rw_timeout", "20000000", 0)
-        let opened = avformat_open_input(&formatContext, url, nil, &options)
+        // FFmpeg's file protocol does not decode %20 and friends, so a saved download is opened by its path.
+        let location = URL(string: url).flatMap { $0.isFileURL ? $0.path : nil } ?? url
+        let opened = avformat_open_input(&formatContext, location, nil, &options)
         av_dict_free(&options)
         guard opened >= 0, let context = formatContext else {
             return AudioSyncNativeSpotResult(sampled: 0, bytes: 0, failure: "stream could not be opened")
@@ -239,7 +246,7 @@ private final class AudioSyncSpotDecoder {
             if firstUs != nil { sampled += 1 }
             sink.onSpotEnd()
         }
-        return AudioSyncNativeSpotResult(sampled: sampled, bytes: bytesRead(context), failure: failure)
+        return AudioSyncNativeSpotResult(sampled: sampled, bytes: isLocalFile ? 0 : bytesRead(context), failure: failure)
     }
 
     private func bytesRead(_ context: UnsafeMutablePointer<AVFormatContext>) -> Int64 {

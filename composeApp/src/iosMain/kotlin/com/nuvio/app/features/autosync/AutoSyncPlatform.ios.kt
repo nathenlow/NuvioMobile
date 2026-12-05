@@ -12,6 +12,8 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.plus
+import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFStringConvertEncodingToNSStringEncoding
@@ -161,4 +163,19 @@ internal actual fun autoSyncReadLocalFile(url: String, maxBytes: Int): ByteArray
     val bytes = ByteArray(size)
     if (size > 0) bytes.usePinned { memcpy(it.addressOf(0), data.bytes, size.toULong()) }
     return bytes
+}
+
+@OptIn(ExperimentalForeignApi::class)
+internal actual fun autoSyncReadLocalFileRange(url: String, start: Long, length: Int): AutoSyncLocalRange? {
+    val path = NSURL(string = url).path ?: return null
+    val data = NSData.dataWithContentsOfFile(path, options = platform.Foundation.NSDataReadingMappedIfSafe, error = null)
+        ?: return null
+    val total = data.length.toLong()
+    if (start < 0L || start >= total || length <= 0) return null
+    val size = minOf(length.toLong(), total - start).toInt()
+    val bytes = ByteArray(size)
+    bytes.usePinned { pinned ->
+        memcpy(pinned.addressOf(0), data.bytes!!.reinterpret<kotlinx.cinterop.ByteVar>() + start.toInt(), size.toULong())
+    }
+    return AutoSyncLocalRange(bytes, total)
 }

@@ -155,3 +155,15 @@ internal actual fun autoSyncReadLocalFile(url: String, maxBytes: Int): ByteArray
             buffer.copyOf(total)
         }
     }.getOrNull()
+
+internal actual fun autoSyncReadLocalFileRange(url: String, start: Long, length: Int): AutoSyncLocalRange? =
+    runCatching {
+        java.io.RandomAccessFile(java.io.File(java.net.URI(url)), "r").use { file ->
+            val total = file.length()
+            if (start < 0L || start >= total || length <= 0) return@use null
+            val buffer = ByteArray(minOf(length.toLong(), total - start).toInt())
+            file.seek(start)
+            file.readFully(buffer)
+            AutoSyncLocalRange(buffer, total)
+        }
+    }.getOrNull()
