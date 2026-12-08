@@ -71,7 +71,6 @@ import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.features.downloads.DownloadedTitle
-import com.nuvio.app.features.downloads.DownloadedTitleActionsSheet
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.toDownloadedTitles
 import com.nuvio.app.core.ui.NuvioShelfSection
@@ -126,6 +125,7 @@ fun LibraryScreen(
     onPreviewLongClick: ((MetaPreview) -> Unit)? = null,
     onDownloadsClick: (() -> Unit)? = null,
     onDownloadedTitleClick: ((DownloadedTitle) -> Unit)? = null,
+    onDownloadedTitleLongClick: ((DownloadedTitle) -> Unit)? = null,
     onCalendarClick: (() -> Unit)? = null,
     disintegrationRequest: DisintegrationRequest<String>? = null,
 ) {
@@ -169,8 +169,6 @@ fun LibraryScreen(
     val downloadedTitles = remember(downloadsUiState.items, downloadsUiState.artworkRevision) {
         downloadsUiState.items.toDownloadedTitles()
     }
-    var downloadedTitleActions by remember { mutableStateOf<DownloadedTitle?>(null) }
-    var downloadedTitleToDelete by remember { mutableStateOf<DownloadedTitle?>(null) }
     // The watch history is the Nuvio account's, so its pill only shows with the Nuvio library.
     val showHistory = uiState.sourceMode == LibrarySourceMode.LOCAL
     // The Cloud pill only shows when a cloud service is connected.
@@ -407,29 +405,6 @@ fun LibraryScreen(
         emptyList()
     }
 
-    downloadedTitleActions?.let { target ->
-        DownloadedTitleActionsSheet(
-            title = target.title,
-            onDismiss = { downloadedTitleActions = null },
-            onDelete = { downloadedTitleToDelete = target },
-        )
-    }
-    downloadedTitleToDelete?.let { target ->
-        NuvioStatusModal(
-            title = stringResource(Res.string.downloads_library_delete_title),
-            message = stringResource(Res.string.downloads_library_delete_message),
-            isVisible = true,
-            destructive = true,
-            confirmText = stringResource(Res.string.action_yes),
-            dismissText = stringResource(Res.string.action_no),
-            onConfirm = {
-                downloadedTitleToDelete = null
-                DownloadsRepository.deleteTitleDownloads(target.metaId)
-            },
-            onDismiss = { downloadedTitleToDelete = null },
-        )
-    }
-
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val gridColumns = remember(maxWidth) { posterGridColumnCountForWidth(maxWidth) }
 
@@ -603,7 +578,7 @@ fun LibraryScreen(
                     layoutMode = displaySettings.layoutMode,
                     columns = gridColumns,
                     onTitleClick = { onDownloadedTitleClick?.invoke(it) },
-                    onTitleLongClick = { downloadedTitleActions = it },
+                    onTitleLongClick = { onDownloadedTitleLongClick?.invoke(it) },
                     onShelfViewAll = onDownloadedViewAllClick?.let { open ->
                         { series -> open(if (series) "series" else "movie") }
                     },

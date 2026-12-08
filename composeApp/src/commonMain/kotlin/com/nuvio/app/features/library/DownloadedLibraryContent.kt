@@ -52,7 +52,7 @@ internal fun LazyListScope.downloadedLibraryContent(
     )
 }
 
-internal fun DownloadedTitle.toMetaPreview(): MetaPreview =
+fun DownloadedTitle.toMetaPreview(): MetaPreview =
     MetaPreview(
         id = metaId,
         type = metaType,

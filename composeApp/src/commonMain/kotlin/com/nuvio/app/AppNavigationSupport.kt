@@ -88,6 +88,8 @@ internal data class PosterActionTarget(
     val preview: MetaPreview,
     val libraryItem: LibraryItem? = null,
     val libraryListKey: String? = null,
+    /** Set when a title in the download library was held: the actions then manage its downloads. */
+    val downloadedTitle: com.nuvio.app.features.downloads.DownloadedTitle? = null,
 )
 
 internal fun PlayerLaunch.toExternalPlayerPlaybackRequest(): ExternalPlayerPlaybackRequest =

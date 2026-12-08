@@ -113,6 +113,7 @@ import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.details.components.LocalDownloadedEpisodeKeys
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.watchedDownloadsOf
 import com.nuvio.app.features.downloads.BulkEpisodeRef
 import com.nuvio.app.features.details.components.CommentDetailSheet
 import com.nuvio.app.features.details.components.DetailAdditionalInfoSection
@@ -302,6 +303,10 @@ fun MetaDetailsScreen(
     // What a delete confirmation will remove: one episode's download, or all of the series'.
     var pendingDownloadDelete by remember(type, id) { mutableStateOf<DownloadItem?>(null) }
     var pendingSeriesDownloadDelete by remember(type, id) { mutableStateOf(false) }
+    var pendingWatchedDownloadDelete by remember(type, id) { mutableStateOf(false) }
+    val watchedTitleDownloads = remember(downloadsState.items, downloadTitleId, watchProgressUiState, watchedUiState.watchedKeys) {
+        downloadsState.items.watchedDownloadsOf(downloadTitleId, watchProgressUiState)
+    }
     val bulkDownloadAvailable = onOpenBulkDownload != null &&
         displayedMeta?.videos?.any { it.season != null && it.episode != null } == true
     val commentsEnabled by remember {
@@ -1672,6 +1677,8 @@ fun MetaDetailsScreen(
                                     onDismiss = { showBulkDownloadSheet = false },
                                     downloadedCount = completedTitleDownloads.size,
                                     onDeleteAllDownloaded = { pendingSeriesDownloadDelete = true },
+                                    watchedCount = watchedTitleDownloads.size,
+                                    onDeleteWatchedDownloaded = { pendingWatchedDownloadDelete = true },
                                     onSelect = { option -> openBulk(option.label, option.episodes) },
                                     onChooseEpisodes = { showBulkEpisodePicker = true }.takeIf { releasedEpisodes.size > 1 },
                                 )
@@ -2044,6 +2051,21 @@ fun MetaDetailsScreen(
                     pendingDownloadDelete = null
                 },
                 onDismiss = { pendingDownloadDelete = null },
+            )
+        }
+        if (pendingWatchedDownloadDelete) {
+            NuvioStatusModal(
+                title = stringResource(Res.string.downloads_delete_watched_title),
+                message = stringResource(Res.string.downloads_delete_watched_message, watchedTitleDownloads.size),
+                isVisible = true,
+                destructive = true,
+                confirmText = stringResource(Res.string.action_yes),
+                dismissText = stringResource(Res.string.action_no),
+                onConfirm = {
+                    DownloadsRepository.deleteDownloads(watchedTitleDownloads.mapTo(hashSetOf()) { it.id })
+                    pendingWatchedDownloadDelete = false
+                },
+                onDismiss = { pendingWatchedDownloadDelete = false },
             )
         }
         if (pendingSeriesDownloadDelete) {

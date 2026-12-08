@@ -53,6 +53,9 @@
     <string name="downloads_offline_episode_count">%1$d episodes downloaded</string>
     <string name="downloads_badge_description">Downloaded</string>
     <string name="downloads_delete_episode">Delete this episode</string>
+    <string name="downloads_delete_watched_action">Delete watched episodes</string>
+    <string name="downloads_delete_watched_title">Delete watched episodes?</string>
+    <string name="downloads_delete_watched_message">%1$d watched downloads will be removed from this device. Episodes you have not watched are kept.</string>
     <string name="downloads_delete_series_all">Delete all episodes for this series</string>
     <string name="downloads_full_episode_list_title">Save full episode list</string>
     <string name="downloads_full_episode_list_description">Keep the details of every episode of a downloaded show, so its page looks complete offline. When off, offline pages list only the downloaded episodes.</string>

@@ -566,7 +566,16 @@ object DownloadsRepository {
     fun deleteTitleDownloads(parentMetaId: String): Int {
         ensureLoaded()
         val showId = parentMetaId.trim()
-        val targets = _uiState.value.items.filter { it.parentMetaId.trim() == showId }
+        return removeDownloads(_uiState.value.items.filter { it.parentMetaId.trim() == showId })
+    }
+
+    /** Deletes the given downloads and their files, leaving the rest of the title alone. */
+    fun deleteDownloads(downloadIds: Set<String>): Int {
+        ensureLoaded()
+        return removeDownloads(_uiState.value.items.filter { it.id in downloadIds })
+    }
+
+    private fun removeDownloads(targets: List<DownloadItem>): Int {
         if (targets.isEmpty()) return 0
         targets.forEach { item ->
             activeHandles.remove(item.id)?.cancel()

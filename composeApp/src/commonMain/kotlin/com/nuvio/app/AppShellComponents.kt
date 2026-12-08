@@ -81,6 +81,7 @@ internal data class AppTabActions(
     val onConnectCloudClick: (() -> Unit)? = null,
     val onDownloadsClick: () -> Unit = {},
     val onDownloadedTitleClick: (DownloadedTitle) -> Unit = {},
+    val onDownloadedTitleLongClick: ((DownloadedTitle) -> Unit)? = null,
     val onCalendarClick: () -> Unit = {},
     val onContinueWatchingClick: ((ContinueWatchingItem) -> Unit)? = null,
     val onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
@@ -163,6 +164,7 @@ internal fun AppTabHost(
                     onPreviewLongClick = actions.onPosterLongClick,
                     onDownloadsClick = actions.onDownloadsClick,
                     onDownloadedTitleClick = actions.onDownloadedTitleClick,
+                    onDownloadedTitleLongClick = actions.onDownloadedTitleLongClick,
                     onCalendarClick = actions.onCalendarClick,
                     disintegrationRequest = state.libraryDisintegrationRequest,
                 )

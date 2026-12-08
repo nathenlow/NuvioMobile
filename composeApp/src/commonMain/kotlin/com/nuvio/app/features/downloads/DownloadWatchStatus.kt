@@ -35,3 +35,25 @@ internal fun DownloadItem.watchStatus(progressState: WatchProgressUiState): Down
         ),
     )
 }
+
+/** The finished downloads of one title whose episode has been watched. */
+internal fun List<DownloadItem>.watchedDownloadsOf(
+    parentMetaId: String,
+    progressState: WatchProgressUiState,
+): List<DownloadItem> {
+    val showId = parentMetaId.trim()
+    return filter {
+        it.parentMetaId.trim() == showId &&
+            it.status == DownloadStatus.Completed &&
+            // Marked watched counts even when an older, partial playback position is still saved.
+            (
+                it.watchStatus(progressState).isWatched ||
+                    WatchedRepository.isWatched(
+                        id = it.parentMetaId,
+                        type = it.parentMetaType,
+                        season = it.seasonNumber,
+                        episode = it.episodeNumber,
+                    )
+                )
+    }
+}

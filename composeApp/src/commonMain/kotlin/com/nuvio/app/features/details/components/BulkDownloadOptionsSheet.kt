@@ -30,6 +30,7 @@ import nuvio.composeapp.generated.resources.bulk_download_option_choose
 import nuvio.composeapp.generated.resources.bulk_download_option_count
 import nuvio.composeapp.generated.resources.bulk_download_options_title
 import nuvio.composeapp.generated.resources.downloads_delete_series_all
+import nuvio.composeapp.generated.resources.downloads_delete_watched_action
 import org.jetbrains.compose.resources.stringResource
 
 /** One way of choosing episodes to download, such as "Unwatched episodes" or "Season 2". */
@@ -47,6 +48,9 @@ fun BulkDownloadOptionsSheet(
     /** Number of downloaded episodes; when above zero a delete-all row is shown. */
     downloadedCount: Int = 0,
     onDeleteAllDownloaded: (() -> Unit)? = null,
+    /** Number of downloaded episodes already watched; when above zero a delete-watched row is shown. */
+    watchedCount: Int = 0,
+    onDeleteWatchedDownloaded: (() -> Unit)? = null,
     /** Opens a list to tick individual episodes; the row is hidden when null. */
     onChooseEpisodes: (() -> Unit)? = null,
 ) {
@@ -98,24 +102,42 @@ fun BulkDownloadOptionsSheet(
                         },
                     )
                 }
-                if (downloadedCount > 0 && onDeleteAllDownloaded != null) {
-                    NuvioBottomSheetDivider()
-                    NuvioBottomSheetActionRow(
-                        icon = Icons.Default.Delete,
-                        title = stringResource(Res.string.downloads_delete_series_all),
-                        onClick = {
-                            onDeleteAllDownloaded()
-                            dismiss()
-                        },
-                        trailingContent = {
-                            Text(
-                                text = stringResource(Res.string.bulk_download_option_count, downloadedCount),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                    )
-                }
+            }
+            if (watchedCount > 0 && onDeleteWatchedDownloaded != null) {
+                NuvioBottomSheetDivider()
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Default.Delete,
+                    title = stringResource(Res.string.downloads_delete_watched_action),
+                    onClick = {
+                        onDeleteWatchedDownloaded()
+                        dismiss()
+                    },
+                    trailingContent = {
+                        Text(
+                            text = stringResource(Res.string.bulk_download_option_count, watchedCount),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+            }
+            if (downloadedCount > 0 && onDeleteAllDownloaded != null) {
+                if (watchedCount <= 0 || onDeleteWatchedDownloaded == null) NuvioBottomSheetDivider()
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Default.Delete,
+                    title = stringResource(Res.string.downloads_delete_series_all),
+                    onClick = {
+                        onDeleteAllDownloaded()
+                        dismiss()
+                    },
+                    trailingContent = {
+                        Text(
+                            text = stringResource(Res.string.bulk_download_option_count, downloadedCount),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
             }
         }
     }
