@@ -1820,7 +1820,7 @@ internal fun MainAppContent(
 
             selectedPosterActionTarget?.takeIf { it.downloadedTitle != null }?.let { posterActionTarget ->
                 key(posterActionTarget) {
-                    val downloaded = posterActionTarget.downloadedTitle ?: return@key
+                    val downloaded = checkNotNull(posterActionTarget.downloadedTitle)
                     val preview = posterActionTarget.preview
                     val downloadsUi by DownloadsRepository.uiState.collectAsStateWithLifecycle()
                     val progressState by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
