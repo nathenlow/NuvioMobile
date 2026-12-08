@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.5",
+          "buildVersion": "192",
+          "date": "2026-12-08T09:01:34Z",
+          "localizedDescription": "## Highlights\n\n- New **Delete watched episodes** option for downloaded series: in the Download options sheet on the details page, and when you hold a series in Library → Downloaded.\n- Holding a series in the Downloaded library now uses the same zoomed-poster overlay as the Saved library.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.4...v1.0.5\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.5/nuvio-1.0.5-full-release.ipa",
+          "size": 86818481,
+          "sha256": "d00c96c95283aaf21fa24dff2faa4f0c38909312f4d130c8f85ede796effc180",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.4",
           "buildVersion": "191",
           "date": "2026-12-05T19:07:52Z",
