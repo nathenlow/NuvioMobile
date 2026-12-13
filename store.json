@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.6",
+          "buildVersion": "193",
+          "date": "2026-12-13T13:05:50Z",
+          "localizedDescription": "## Highlights\n\nMerged with upstream NuvioMobile 1.1.0-beta.8. Among the changes:\n\n- **Torrent downloads**: torrent streams can now be downloaded. On iOS they download while the app is open and pause in the background; other downloads still continue in the background.\n- Animated splash screen that matches the chosen app icon.\n- Catalogs and collections moved to **Content & Discovery** in settings.\n- Posters are marked when the title is already in your library.\n- Fixes for right-to-left subtitles, live DASH playback on iOS, and resumed iOS downloads.\n- Updated translations.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.5...v1.0.6\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.6/nuvio-1.0.6-full-release.ipa",
+          "size": 93394513,
+          "sha256": "630b11f506a0627fcb5994e2a988849924c5d81431b494a123ee6833ad45b7a0",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.5",
           "buildVersion": "192",
           "date": "2026-12-08T09:01:34Z",
