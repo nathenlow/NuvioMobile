@@ -628,3 +628,29 @@ private fun String.toLocalPath(): String? {
     }
     return value.takeIf { it.isNotBlank() }
 }
+
+private fun resolveTotalBytes(
+    startingBytes: Long,
+    isPartialResume: Boolean,
+    contentRangeHeader: String?,
+    contentLength: Long?,
+): Long? {
+    parseContentRangeTotal(contentRangeHeader)?.let { return it }
+    val normalizedLength = contentLength?.takeIf { it > 0L } ?: return null
+    return if (isPartialResume && startingBytes > 0L) {
+        startingBytes + normalizedLength
+    } else {
+        normalizedLength
+    }
+}
+
+private fun parseContentRangeTotal(headerValue: String?): Long? {
+    val value = headerValue?.trim().orEmpty()
+    if (value.isBlank()) return null
+    val slashIndex = value.lastIndexOf('/')
+    if (slashIndex == -1 || slashIndex == value.lastIndex) return null
+    val totalPart = value.substring(slashIndex + 1).trim()
+    if (totalPart == "*") return null
+    return totalPart.toLongOrNull()?.takeIf { it > 0L }
+}
+
