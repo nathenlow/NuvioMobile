@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.7",
+          "buildVersion": "194",
+          "date": "2026-12-14T06:14:32Z",
+          "localizedDescription": "## Highlights\n\n- **Audio language** condition in download profiles: pick Original (from TMDB), Not stated, or specific languages. It reads what the stream's name and description say.\n- **Embedded subtitles** condition in download profiles.\n- You can now **cancel** a stream search on the download page, for all episodes or one, and **retry** the ones that came up empty.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.6...v1.0.7\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.7/nuvio-1.0.7-full-release.ipa",
+          "size": 93430069,
+          "sha256": "57b0b366359bc194aa838ca37f43da891372c1347762c13f0c7fc05adb204fc0",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.6",
           "buildVersion": "193",
           "date": "2026-12-13T13:05:50Z",
