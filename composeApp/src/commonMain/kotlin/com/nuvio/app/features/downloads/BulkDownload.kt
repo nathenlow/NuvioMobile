@@ -12,11 +12,15 @@ import com.nuvio.app.features.streams.StreamAutoPlaySelector
 import com.nuvio.app.features.streams.StreamAutoPlaySource
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamsRepository
+import com.nuvio.app.features.tmdb.TmdbMetadataService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +29,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+
+/** Whether searching again could help: nothing usable came of the last search. */
+internal val BulkEpisodeState.needsRetry: Boolean
+    get() = status == BulkFetchStatus.Cancelled ||
+        status == BulkFetchStatus.Failed ||
+        status == BulkFetchStatus.NoStream
 
 /** One episode to fetch streams for. */
 data class BulkEpisodeRef(
@@ -48,6 +58,8 @@ data class BulkDownloadRequest(
     /** What was asked for, such as "Season 2" or "Unwatched episodes". */
     val scopeLabel: String,
     val episodes: List<BulkEpisodeRef>,
+    /** The language the title's metadata reports, used when TMDB cannot say what the original is. */
+    val metaLanguage: String? = null,
 ) {
     /** A movie is one item with no season or episode. */
     val isMovie: Boolean get() = metaType.equals("movie", ignoreCase = true)
@@ -69,6 +81,9 @@ enum class BulkFetchStatus {
     Ready,
     NoStream,
     Failed,
+
+    /** The user stopped the search before it found anything. */
+    Cancelled,
 
     /** Left alone because the episode is already downloaded; fetched only when asked. */
     Skipped,
@@ -98,6 +113,23 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val limiter = Semaphore(permits = MAX_PARALLEL_SEARCHES)
     private val jobs = mutableMapOf<String, Job>()
+    /** Completing an episode's entry stops its search. */
+    private val stops = mutableMapOf<String, CompletableDeferred<Unit>>()
+
+    private val _title = MutableStateFlow<ProfileTitle?>(null)
+    /** The title as the profile sees it; null until its original language has been looked up. */
+    internal val title: StateFlow<ProfileTitle?> = _title.asStateFlow()
+
+    private val titleLookup: Deferred<ProfileTitle> = scope.async {
+        val original = try {
+            TmdbMetadataService.fetchOriginalLanguage(request.metaId, request.metaType)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            null
+        }
+        ProfileTitle(original ?: request.metaLanguage, request.title).also { _title.value = it }
+    }
 
     private val _episodes = MutableStateFlow(initialEpisodes())
     val episodes: StateFlow<List<BulkEpisodeState>> = _episodes.asStateFlow()
@@ -131,14 +163,44 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
         }
     }
 
+    /** Stops searching for one episode. Results that already arrived are kept. */
+    fun cancelSearch(videoId: String) {
+        val state = _episodes.value.firstOrNull { it.ref.videoId == videoId } ?: return
+        if (state.status != BulkFetchStatus.Waiting && state.status != BulkFetchStatus.Loading) return
+        stops[videoId]?.complete(Unit)
+        // A queued episode has nothing to wait for; a running one finishes with what it has.
+        if (state.status == BulkFetchStatus.Waiting) {
+            jobs.remove(videoId)?.cancel()
+            update(videoId) { it.stopped() }
+        }
+    }
+
+    fun cancelAllSearches() {
+        // Queued ones first, so that a stopped search does not free a place for them to start.
+        _episodes.value
+            .sortedBy { it.status != BulkFetchStatus.Waiting }
+            .forEach { cancelSearch(it.ref.videoId) }
+    }
+
+    /** Searches again for every episode whose search was cancelled, failed or found nothing. */
+    fun retryUnsuccessful() {
+        _episodes.value.filter { it.needsRetry }.forEach { fetch(it.ref.videoId, forceRefresh = true) }
+    }
+
+    private fun BulkEpisodeState.stopped(): BulkEpisodeState =
+        copy(status = if (selected != null) BulkFetchStatus.Ready else BulkFetchStatus.Cancelled)
+
     private fun fetch(videoId: String, forceRefresh: Boolean) {
         jobs.remove(videoId)?.cancel()
+        val stop = CompletableDeferred<Unit>()
+        stops[videoId] = stop
         update(videoId) { it.copy(status = BulkFetchStatus.Waiting) }
         jobs[videoId] = scope.launch {
             limiter.withPermit {
                 val ref = _episodes.value.firstOrNull { it.ref.videoId == videoId }?.ref
                     ?: return@withPermit
-                update(videoId) { it.copy(status = BulkFetchStatus.Loading) }
+                update(videoId) { if (stop.isCompleted) it else it.copy(status = BulkFetchStatus.Loading) }
+                if (stop.isCompleted) return@withPermit
                 val groups = try {
                     StreamsRepository.fetchStreamGroups(
                         type = request.metaType,
@@ -146,14 +208,17 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
                         season = request.seasonOf(ref),
                         episode = request.episodeOf(ref),
                         forceRefresh = forceRefresh,
+                        stop = stop,
                     )
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
-                    update(videoId) { it.copy(status = BulkFetchStatus.Failed) }
+                    update(videoId) {
+                        if (stop.isCompleted) it.stopped() else it.copy(status = BulkFetchStatus.Failed)
+                    }
                     return@withPermit
                 }
-                val picked = autoSelect(groups)
+                val picked = autoSelect(groups, title = titleLookup.await())
                 update(videoId) { current ->
                     // Keep a stream the user picked by hand if it is still offered by this search.
                     // Only a hand-picked one: an automatic pick is made again, so a profile edited since
@@ -162,12 +227,20 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
                         current.manual && groups.any { group -> previous in group.streams }
                     }
                     val chosen = keep ?: picked
+                    // A cancelled reload must not lose what the last full search found.
+                    if (stop.isCompleted && keep == null && current.selected != null && (current.manual || chosen == null)) {
+                        return@update current.stopped()
+                    }
+                    if (stop.isCompleted && chosen == null) {
+                        return@update current.copy(groups = groups, status = BulkFetchStatus.Cancelled)
+                    }
                     current.copy(
                         groups = groups,
                         selected = chosen,
                         manual = keep != null,
+                        // [included] is left as it is: without a stream it has no effect, and a
+                        // retry that finds one should tick the episode again.
                         status = if (chosen != null) BulkFetchStatus.Ready else BulkFetchStatus.NoStream,
-                        included = if (chosen != null) current.included else false,
                     )
                 }
             }
@@ -195,6 +268,7 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
      * Debrid links are resolved first, as the stream screen does for a single download.
      */
     suspend fun download(videoIds: Collection<String>): Int {
+        val title = titleLookup.await()
         var queued = 0
         // Queue in episode order (specials last) so downloads start from the first episode.
         val ordered = _episodes.value
@@ -208,8 +282,8 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
         for (state in ordered) {
             var stream = state.selected ?: continue
             // An automatic pick is checked against the profile as it is now, as it may have been edited.
-            if (!state.manual && stream.isExcludedByActiveProfile()) {
-                stream = autoSelect(state.groups) ?: continue
+            if (!state.manual && stream.isExcludedByActiveProfile(title)) {
+                stream = autoSelect(state.groups, title = title) ?: continue
             }
             val tried = mutableSetOf<StreamItem>()
             var resolvedStream: StreamItem? = null
@@ -221,7 +295,7 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
                     is StreamResolution.Playable -> resolvedStream = outcome.stream
                     StreamResolution.NotCached -> {
                         tried += stream
-                        stream = (if (state.manual) null else autoSelect(state.groups, skip = tried)) ?: return@repeat
+                        stream = (if (state.manual) null else autoSelect(state.groups, skip = tried, title = title)) ?: return@repeat
                     }
                     StreamResolution.Failed -> return@repeat
                 }
@@ -293,15 +367,23 @@ internal fun AddonStreamGroup.downloadableStreams(): List<StreamItem> =
  * Picks a stream the way auto play would, limited to streams that can be downloaded. A "manual" auto
  * play setting still gets a pick here, since the user can switch it afterwards.
  */
-internal fun autoSelect(groups: List<AddonStreamGroup>, skip: Set<StreamItem> = emptySet()): StreamItem? {
+internal fun autoSelect(
+    groups: List<AddonStreamGroup>,
+    skip: Set<StreamItem> = emptySet(),
+    title: ProfileTitle? = null,
+): StreamItem? {
     DownloadsRepository.ensureLoaded()
     val profile = DownloadProfilesRepository.active()
     val preferredHeight = DownloadsRepository.preferredResolution.value
     // The profile drops what it excludes, then its first matching rule picks. When no rule matches,
     // the addon ranking below decides among what is left.
-    val candidates = profile.applyExclusions(groups.flatMap { it.downloadableStreams() }.filter { it !in skip }, preferredHeight)
+    val candidates = profile.applyExclusions(
+        groups.flatMap { it.downloadableStreams() }.filter { it !in skip },
+        preferredHeight,
+        title,
+    )
     if (candidates.isEmpty()) return null
-    profile.pickStream(candidates, preferredHeight)?.let { return it }
+    profile.pickStream(candidates, preferredHeight, title)?.let { return it }
 
     PlayerSettingsRepository.ensureLoaded()
     val settings = PlayerSettingsRepository.uiState.value
@@ -368,9 +450,9 @@ object BulkDownloadSessions {
 }
 
 /** Whether the active download profile's exclusions remove this stream. */
-private fun StreamItem.isExcludedByActiveProfile(): Boolean {
+private fun StreamItem.isExcludedByActiveProfile(title: ProfileTitle): Boolean {
     DownloadsRepository.ensureLoaded()
     return DownloadProfilesRepository.active()
-        .applyExclusions(listOf(this), DownloadsRepository.preferredResolution.value)
+        .applyExclusions(listOf(this), DownloadsRepository.preferredResolution.value, title)
         .isEmpty()
 }

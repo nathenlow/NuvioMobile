@@ -128,6 +128,15 @@ internal object StreamSearchSessions {
         )
     }
 
+    /** Stops and forgets the search for one item, so that the next request starts afresh. */
+    suspend fun cancel(profileId: Int, type: String, videoId: String, season: Int?, episode: Int?) = mutex.withLock {
+        val keys = sessions.keys.filter {
+            it.profileId == profileId && it.type == type && it.videoId == videoId &&
+                it.season == season && it.episode == episode
+        }
+        keys.forEach { sessions.remove(it)?.cancel() }
+    }
+
     /** Drops every held search, for example after the source setup or the profile changed. */
     suspend fun clear() = mutex.withLock {
         sessions.values.forEach { it.cancel() }

@@ -927,6 +927,14 @@ object TmdbMetadataService {
         return updated
     }
 
+    /** The language a title was made in (an ISO 639-1 code), or null when TMDB cannot tell. */
+    suspend fun fetchOriginalLanguage(metaId: String, type: String): String? {
+        val tmdbId = TmdbService.ensureTmdbId(videoId = metaId, mediaType = type)?.toIntOrNull() ?: return null
+        val mediaType = TmdbService.normalizeMediaType(type)
+        return fetch<TmdbDetailsResponse>(endpoint = "$mediaType/$tmdbId")
+            ?.originalLanguage?.trim()?.takeIf(String::isNotBlank)
+    }
+
     private suspend fun fetchEnrichment(
         tmdbId: String,
         mediaType: String,

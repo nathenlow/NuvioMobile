@@ -174,7 +174,7 @@
     <string name="downloads_condition_type_hdr">HDR</string>
     <string name="downloads_condition_type_bit_depth">Bit depth</string>
     <string name="downloads_condition_type_audio">Audio format</string>
-    <string name="downloads_condition_type_language">Language</string>
+    <string name="downloads_condition_type_language">Audio language</string>
     <string name="downloads_condition_type_edition">Edition</string>
     <string name="downloads_condition_hint_cached">Ready to download right away</string>
     <string name="downloads_condition_hint_source">Debrid, usenet, HTTP or torrent</string>
@@ -185,7 +185,7 @@
     <string name="downloads_condition_hint_hdr">Dolby Vision, HDR10+, HDR or SDR</string>
     <string name="downloads_condition_hint_bit_depth">10-bit or 8-bit</string>
     <string name="downloads_condition_hint_audio">Atmos, TrueHD, DTS, DD+, AAC and others</string>
-    <string name="downloads_condition_hint_language">Languages in the release</string>
+    <string name="downloads_condition_hint_language">Original, not stated, English, Japanese and others</string>
     <string name="downloads_condition_hint_size">Smallest and largest file size</string>
     <string name="downloads_condition_hint_edition">Extended, Director's Cut, IMAX and others</string>
     <string name="downloads_condition_hint_text">Any words in the name</string>
@@ -197,7 +197,7 @@
     <string name="downloads_condition_tags_note">Read from the stream's name and the addon's details. A stream that does not mention any of these never matches.</string>
     <string name="downloads_condition_language_hint">Languages, separated by commas (eng, ita, multi)</string>
     <string name="downloads_condition_summary_addon">From %1$s</string>
-    <string name="downloads_condition_summary_language">Language %1$s</string>
+    <string name="downloads_condition_summary_language">Audio: %1$s</string>
     <string name="downloads_profile_then">Then: %1$s</string>
     <string name="downloads_profile_done">Done</string>
     <string name="downloads_markers_row">Stream format markers</string>

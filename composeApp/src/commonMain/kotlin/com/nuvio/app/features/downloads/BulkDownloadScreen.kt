@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +57,7 @@ import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
+import com.nuvio.app.features.player.languageLabelForCode
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
@@ -82,6 +84,10 @@ fun BulkDownloadScreen(
     var switchFor by remember { mutableStateOf<String?>(null) }
     var queuing by remember { mutableStateOf(false) }
     var confirmCancelSeries by remember { mutableStateOf(false) }
+    val title by session.title.collectAsStateWithLifecycle()
+    val usesOriginalAudio = remember {
+        DownloadProfilesRepository.active().usesOriginalAudio()
+    }
 
     val downloadByKey = remember(downloads.items) {
         downloads.items.associateBy { it.logicalContentKey }
@@ -92,6 +98,7 @@ fun BulkDownloadScreen(
     val stillWorking = episodes.any {
         it.status == BulkFetchStatus.Waiting || it.status == BulkFetchStatus.Loading
     }
+    val retryable = episodes.count { it.needsRetry }
 
     fun queue(videoIds: Collection<String>) {
         if (queuing || videoIds.isEmpty()) return
@@ -150,8 +157,29 @@ fun BulkDownloadScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val known = title
+                if (usesOriginalAudio && known != null) {
+                    Text(
+                        text = known.originalLanguage
+                            ?.let { stringResource(Res.string.bulk_download_original_language, languageLabelForCode(it)) }
+                            ?: stringResource(Res.string.bulk_download_original_language_unknown),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (stillWorking) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = session::cancelAllSearches, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(Res.string.bulk_download_cancel_search))
+                    }
+                } else if (retryable > 0) {
+                    OutlinedButton(onClick = session::retryUnsuccessful, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(Res.string.bulk_download_retry_search, retryable))
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -220,6 +248,7 @@ fun BulkDownloadScreen(
                         BulkFetchStatus.Ready -> actionsFor = state.ref.videoId
                         BulkFetchStatus.NoStream,
                         BulkFetchStatus.Failed,
+                        BulkFetchStatus.Cancelled,
                         BulkFetchStatus.Skipped,
                         -> session.reload(state.ref.videoId)
 
@@ -228,6 +257,7 @@ fun BulkDownloadScreen(
                         -> Unit
                     }
                 },
+                onCancelSearch = { session.cancelSearch(state.ref.videoId) },
             )
         }
     }
@@ -277,6 +307,7 @@ fun BulkDownloadScreen(
             onDismiss = { switchFor = null },
             onReload = { session.reload(switchEpisode.ref.videoId) },
             onSelect = { stream -> session.select(switchEpisode.ref.videoId, stream) },
+            onCancelSearch = { session.cancelSearch(switchEpisode.ref.videoId) },
         )
     }
 }
@@ -288,6 +319,7 @@ private fun BulkEpisodeRow(
     download: DownloadItem?,
     onToggleIncluded: () -> Unit,
     onClick: () -> Unit,
+    onCancelSearch: () -> Unit,
 ) {
     val stream = state.selected
 
@@ -343,12 +375,16 @@ private fun BulkEpisodeRow(
                 }
             }
             if (state.status == BulkFetchStatus.Loading || state.status == BulkFetchStatus.Waiting) {
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .padding(end = 10.dp)
-                        .size(20.dp),
-                    strokeWidth = 2.dp,
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
+                    IconButton(onClick = onCancelSearch) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(Res.string.bulk_download_cancel_search),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -370,6 +406,7 @@ private fun rowStatusText(state: BulkEpisodeState, download: DownloadItem?): Str
         BulkFetchStatus.Loading -> stringResource(Res.string.bulk_download_status_loading)
         BulkFetchStatus.NoStream -> stringResource(Res.string.bulk_download_status_no_stream)
         BulkFetchStatus.Failed -> stringResource(Res.string.bulk_download_status_failed)
+        BulkFetchStatus.Cancelled -> stringResource(Res.string.bulk_download_status_cancelled)
         BulkFetchStatus.Skipped -> stringResource(Res.string.bulk_download_status_skipped)
         BulkFetchStatus.Ready -> ""
     }

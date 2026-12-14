@@ -18,9 +18,11 @@ import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.features.usenet.UsenetStreamSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -571,6 +573,8 @@ object StreamsRepository {
         season: Int?,
         episode: Int?,
         forceRefresh: Boolean,
+        /** Completing this ends the search early; what has arrived by then is returned. */
+        stop: Deferred<Unit>? = null,
     ): List<AddonStreamGroup> {
         PluginRepository.setLocalPluginSearchPaused(false)
         val pluginUiState = if (AppFeaturePolicy.pluginsEnabled) {
@@ -637,47 +641,64 @@ object StreamsRepository {
         val installedAddonNames = installedAddonOrder.toSet()
         val groupsById = LinkedHashMap<String, AddonStreamGroup>()
 
-        StreamSearchSessions.search(
-            profileId = ProfileRepository.activeProfileId,
-            targets = StreamSearchTargets(
-                type = type,
-                videoId = videoId,
-                season = season,
-                episode = episode,
-                streamAddons = streamAddons,
-                serverSources = serverSources,
-                pluginProviderGroups = pluginProviderGroups,
-            ),
-            forceRefresh = forceRefresh,
-        ).collect { completion ->
-            when (completion) {
-                is StreamLoadCompletion.Addon -> {
-                    val presented = presentStreamGroup(completion.group)
-                    groupsById[presented.addonId] = presented
-                }
+        val profileId = ProfileRepository.activeProfileId
+        coroutineScope {
+            val collecting = launch {
+                StreamSearchSessions.search(
+                    profileId = profileId,
+                    targets = StreamSearchTargets(
+                        type = type,
+                        videoId = videoId,
+                        season = season,
+                        episode = episode,
+                        streamAddons = streamAddons,
+                        serverSources = serverSources,
+                        pluginProviderGroups = pluginProviderGroups,
+                    ),
+                    forceRefresh = forceRefresh,
+                ).collect { completion ->
+                    when (completion) {
+                        is StreamLoadCompletion.Addon -> {
+                            val presented = presentStreamGroup(completion.group)
+                            groupsById[presented.addonId] = presented
+                        }
 
-                is StreamLoadCompletion.PluginScraper -> {
-                    val providerGroup = pluginProviderGroups.firstOrNull { it.addonId == completion.addonId }
-                        ?: return@collect
-                    val existing = groupsById[completion.addonId]
-                        ?: AddonStreamGroup(
-                            addonName = providerGroup.addonName,
-                            addonId = providerGroup.addonId,
-                            streams = emptyList(),
-                        )
-                    groupsById[completion.addonId] = existing.copy(
-                        streams = (existing.streams + completion.streams).sortedForGroupedDisplay(),
-                        error = existing.error ?: completion.error,
-                    )
+                        is StreamLoadCompletion.PluginScraper -> {
+                            val providerGroup = pluginProviderGroups.firstOrNull { it.addonId == completion.addonId }
+                                ?: return@collect
+                            val existing = groupsById[completion.addonId]
+                                ?: AddonStreamGroup(
+                                    addonName = providerGroup.addonName,
+                                    addonId = providerGroup.addonId,
+                                    streams = emptyList(),
+                                )
+                            groupsById[completion.addonId] = existing.copy(
+                                streams = (existing.streams + completion.streams).sortedForGroupedDisplay(),
+                                error = existing.error ?: completion.error,
+                            )
+                        }
+                    }
                 }
             }
+            val watcher = stop?.let { signal ->
+                launch {
+                    signal.await()
+                    collecting.cancel()
+                }
+            }
+            collecting.join()
+            watcher?.cancel()
         }
+        // The search runs apart from whoever listens to it, so it has to be stopped too.
+        val stopped = stop?.isCompleted == true
+        if (stopped) StreamSearchSessions.cancel(profileId, type, videoId, season, episode)
 
         var ordered = StreamAutoPlaySelector.orderAddonStreams(
             groups = groupsById.values.toList(),
             installedOrder = installedAddonOrder,
             preferredGroupIds = preferredGroupIds,
         )
+        if (stopped) return ordered
         DirectDebridStreamPreparer.prepare(
             streams = ordered.filter { it.addonId in installedAddonIds }.flatMap { it.streams },
             season = season,

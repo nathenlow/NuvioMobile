@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +40,7 @@ import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.bulk_download_cancel_search
 import nuvio.composeapp.generated.resources.bulk_download_reload_streams
 import nuvio.composeapp.generated.resources.bulk_download_stream_selected
 import nuvio.composeapp.generated.resources.bulk_download_switch_empty
@@ -63,6 +65,7 @@ internal fun StreamSwitchSheet(
     onDismiss: () -> Unit,
     onReload: () -> Unit,
     onSelect: (StreamItem) -> Unit,
+    onCancelSearch: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -109,11 +112,20 @@ internal fun StreamSwitchSheet(
                         strokeWidth = 2.dp,
                     )
                 }
-                IconButton(onClick = onReload, enabled = !loading) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(Res.string.bulk_download_reload_streams),
-                    )
+                if (loading && onCancelSearch != null) {
+                    IconButton(onClick = onCancelSearch) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(Res.string.bulk_download_cancel_search),
+                        )
+                    }
+                } else {
+                    IconButton(onClick = onReload, enabled = !loading) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(Res.string.bulk_download_reload_streams),
+                        )
+                    }
                 }
             }
             NuvioBottomSheetDivider()

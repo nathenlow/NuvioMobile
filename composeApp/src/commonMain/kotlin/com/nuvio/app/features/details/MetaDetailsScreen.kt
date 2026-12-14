@@ -528,6 +528,7 @@ fun MetaDetailsScreen(
                         poster = movie.poster,
                         background = movie.background,
                         scopeLabel = movieScopeLabel,
+                        metaLanguage = movie.language,
                         episodes = listOf(
                             BulkEpisodeRef(
                                 videoId = buildPlaybackVideoId(
@@ -1730,6 +1731,7 @@ fun MetaDetailsScreen(
                                         poster = meta.poster,
                                         background = meta.background,
                                         scopeLabel = label,
+                                        metaLanguage = meta.language,
                                         episodes = chosenEpisodes.map { video ->
                                             BulkEpisodeRef(
                                                 videoId = video.id.takeIf { it.isNotBlank() }

@@ -2670,4 +2670,15 @@
     </plurals>
     <string name="player_android_libmpv_output_gpu_next_desc">Modern libmpv renderer with higher quality processing.</string>
     <string name="player_android_libmpv_output_gpu_desc">Compatibility renderer for devices that have issues with GPU next.</string>
+    <string name="downloads_condition_type_embedded_subtitle">Embedded subtitles</string>
+    <string name="downloads_condition_hint_embedded_subtitle">Subtitles inside the video file</string>
+    <string name="downloads_condition_embedded_subtitle_note">Matches streams whose name or description mentions subtitles. A file can have subtitles without saying so.</string>
+    <string name="bulk_download_original_language">Original language: %1$s</string>
+    <string name="bulk_download_original_language_unknown">Original language unknown, so Original is skipped</string>
+    <string name="bulk_download_cancel_search">Cancel search</string>
+    <string name="bulk_download_retry_search">Retry search (%1$d)</string>
+    <string name="bulk_download_status_cancelled">Search cancelled. Tap to retry.</string>
+    <string name="downloads_condition_language_original">Original</string>
+    <string name="downloads_condition_language_unstated">Not stated</string>
+    <string name="downloads_condition_language_note">Read from the stream's name and description. Original is the language the title was made in, from TMDB. Not stated means the stream names no audio language.</string>
 </resources>

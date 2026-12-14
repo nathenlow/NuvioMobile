@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.features.addons.AddonRepository
+import com.nuvio.app.features.player.languageLabelForCode
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -110,6 +112,7 @@ internal fun ColumnScope.DownloadProfileEditorContent(
             else profile.exclusions.getOrNull(target.exclusion ?: -1)?.conditions?.getOrNull(at)
         }
         ConditionForm(
+            forPlayback = forPlayback,
             initial = existing,
             onDismiss = { editing = null },
             onSave = { condition ->
@@ -508,17 +511,23 @@ private enum class ConditionGroup(val title: StringResource, val types: List<Pro
     ),
     Audio(
         Res.string.downloads_condition_group_audio,
-        listOf(ProfileConditionType.Audio, ProfileConditionType.Language),
+        listOf(ProfileConditionType.Language, ProfileConditionType.Audio),
     ),
     File(
         Res.string.downloads_condition_group_file,
-        listOf(ProfileConditionType.Size, ProfileConditionType.Edition, ProfileConditionType.Text),
+        listOf(
+            ProfileConditionType.EmbeddedSubtitle,
+            ProfileConditionType.Size,
+            ProfileConditionType.Edition,
+            ProfileConditionType.Text,
+        ),
     ),
 }
 
 /** A new condition starts by choosing its kind; a condition being changed goes straight to its options. */
 @Composable
 private fun ColumnScope.ConditionForm(
+    forPlayback: Boolean,
     initial: ProfileCondition?,
     onDismiss: () -> Unit,
     onSave: (ProfileCondition) -> Unit,
@@ -529,6 +538,7 @@ private fun ColumnScope.ConditionForm(
         ConditionTypePicker(onPick = { type = it }, onBack = onDismiss)
     } else {
         ConditionOptions(
+            forPlayback = forPlayback,
             initial = initial?.takeIf { it.type == chosen } ?: ProfileCondition(type = chosen),
             onBack = if (initial == null) ({ type = null }) else onDismiss,
             onSave = onSave,
@@ -587,6 +597,7 @@ private fun ConditionTypePicker(onPick: (ProfileConditionType) -> Unit, onBack: 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConditionOptions(
+    forPlayback: Boolean,
     initial: ProfileCondition,
     onBack: () -> Unit,
     onSave: (ProfileCondition) -> Unit,
@@ -640,6 +651,7 @@ private fun ConditionOptions(
 
         when (type) {
             ProfileConditionType.Cached -> Unit
+            ProfileConditionType.EmbeddedSubtitle -> Note(Res.string.downloads_condition_embedded_subtitle_note)
             ProfileConditionType.Source -> ChoiceChips(
                 options = ProfileSource.entries.map { it.name to sourceLabel(it) },
                 selected = draft.sources.map { it.name },
@@ -726,17 +738,30 @@ private fun ConditionOptions(
                 )
                 Note(Res.string.downloads_condition_unknown_note)
             }
-            ProfileConditionType.Text, ProfileConditionType.Language -> OutlinedTextField(
+            ProfileConditionType.Language -> {
+                // Automatic playback does not look up the original language.
+                val choices = listOfNotNull(LANGUAGE_ORIGINAL.takeUnless { forPlayback }, LANGUAGE_NOT_STATED) +
+                    audioLanguageCodes
+                ChoiceChips(
+                    options = choices.map { it to audioLanguageLabel(it) },
+                    selected = draft.values,
+                    onToggle = { id -> draft = draft.copy(values = draft.values.toggled(id)) },
+                )
+                // Only a condition made before there were choices has words to edit.
+                if (initial.text.isNotBlank()) {
+                    OutlinedTextField(
+                        value = draft.text,
+                        onValueChange = { draft = draft.copy(text = it) },
+                        label = { Text(stringResource(Res.string.downloads_condition_language_hint)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Note(Res.string.downloads_condition_language_note)
+            }
+            ProfileConditionType.Text -> OutlinedTextField(
                 value = draft.text,
                 onValueChange = { draft = draft.copy(text = it) },
-                label = {
-                    Text(
-                        stringResource(
-                            if (type == ProfileConditionType.Language) Res.string.downloads_condition_language_hint
-                            else Res.string.downloads_condition_text_hint,
-                        ),
-                    )
-                },
+                label = { Text(stringResource(Res.string.downloads_condition_text_hint)) },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -793,6 +818,7 @@ private fun ProfileConditionType.icon(): ImageVector = when (this) {
     ProfileConditionType.Size -> Icons.Rounded.Storage
     ProfileConditionType.Edition -> Icons.Rounded.Movie
     ProfileConditionType.Text -> Icons.Rounded.TextFields
+    ProfileConditionType.EmbeddedSubtitle -> Icons.Rounded.Subtitles
 }
 
 private fun ProfileConditionType.hint(): StringResource = when (this) {
@@ -809,6 +835,7 @@ private fun ProfileConditionType.hint(): StringResource = when (this) {
     ProfileConditionType.Size -> Res.string.downloads_condition_hint_size
     ProfileConditionType.Edition -> Res.string.downloads_condition_hint_edition
     ProfileConditionType.Text -> Res.string.downloads_condition_hint_text
+    ProfileConditionType.EmbeddedSubtitle -> Res.string.downloads_condition_hint_embedded_subtitle
 }
 
 @Composable
@@ -827,6 +854,7 @@ private fun typeLabel(type: ProfileConditionType): String = stringResource(
         ProfileConditionType.Size -> Res.string.downloads_condition_type_size
         ProfileConditionType.Edition -> Res.string.downloads_condition_type_edition
         ProfileConditionType.Text -> Res.string.downloads_condition_type_text
+        ProfileConditionType.EmbeddedSubtitle -> Res.string.downloads_condition_type_embedded_subtitle
     },
 )
 
@@ -858,6 +886,13 @@ private fun opLabel(op: ProfileResolutionOp): String = stringResource(
     },
 )
 
+@Composable
+private fun audioLanguageLabel(choice: String): String = when (choice) {
+    LANGUAGE_ORIGINAL -> stringResource(Res.string.downloads_condition_language_original)
+    LANGUAGE_NOT_STATED -> stringResource(Res.string.downloads_condition_language_unstated)
+    else -> languageLabelForCode(choice)
+}
+
 /** A short chip label, such as "720p or 1080p", "Not BluRay" or "From Torrentio". */
 @Composable
 private fun ProfileCondition.summary(): String {
@@ -885,8 +920,12 @@ private fun ProfileCondition.summary(): String {
             Res.string.downloads_condition_summary_size,
             listOfNotNull(minGb?.let { "≥ $it GB" }, maxGb?.let { "≤ $it GB" }).joinToString(" "),
         )
-        ProfileConditionType.Language -> stringResource(Res.string.downloads_condition_summary_language, text)
+        ProfileConditionType.Language -> (values.map { audioLanguageLabel(it) } + listOfNotNull(text.ifBlank { null }))
+            .takeIf { it.isNotEmpty() }
+            ?.let { stringResource(Res.string.downloads_condition_summary_language, it.joinToString(or)) }
+            .orEmpty()
         ProfileConditionType.Text -> stringResource(Res.string.downloads_condition_summary_text, text)
+        ProfileConditionType.EmbeddedSubtitle -> ""
     }
     val shown = body.ifBlank { typeName }
     val reversed = stringResource(Res.string.downloads_condition_summary_not, shown)

@@ -47,6 +47,7 @@ enum class ProfilePick {
 enum class ProfileConditionType {
     Cached, Source, Resolution, Size, Text,
     Addon, Quality, Codec, Hdr, BitDepth, Audio, Language, Edition,
+    EmbeddedSubtitle,
 }
 
 @Serializable
@@ -76,7 +77,10 @@ data class ProfileCondition(
     val text: String = "",
     /** Resolution "is one of": heights, 0 meaning the preferred resolution. Empty means [resolution]. */
     val resolutions: List<Int> = emptyList(),
-    /** The chosen options of an Addon (addon names) or tag condition (ids from [ProfileTags]). */
+    /**
+     * The chosen options of an Addon (addon names), tag (ids from [ProfileTags]) or audio language
+     * condition (language codes, [LANGUAGE_ORIGINAL] or [LANGUAGE_NOT_STATED]).
+     */
     val values: List<String> = emptyList(),
 )
 
@@ -109,7 +113,7 @@ internal fun StreamItem.fileSizeBytes(): Long? =
         )?.takeIf { it > 0 }
 
 // The pieces are joined with " | " so a tag never runs across two of them.
-private fun StreamItem.searchableText(): String =
+internal fun StreamItem.searchableText(): String =
     StreamBadgeMatcher.badgeMatchCandidates(this).joinToString(" | ").lowercase()
 
 private fun wordPattern(word: String) = Regex("(?<![a-z0-9])${Regex.escape(word)}(?![a-z0-9])")
@@ -118,7 +122,7 @@ private const val BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0
 
 // ---- Matching ---------------------------------------------------------------------------------
 
-internal fun ProfileCondition.matches(stream: StreamItem, preferredHeight: Int): Boolean {
+internal fun ProfileCondition.matches(stream: StreamItem, preferredHeight: Int, title: ProfileTitle? = null): Boolean {
     val result = when (type) {
         ProfileConditionType.Cached -> stream.isCachedForDownload() == cached
         ProfileConditionType.Source -> sources.isNotEmpty() && stream.profileSource() in sources
@@ -139,16 +143,21 @@ internal fun ProfileCondition.matches(stream: StreamItem, preferredHeight: Int):
         }
         ProfileConditionType.Addon -> values.any { it.equals(stream.addonName, ignoreCase = true) }
         ProfileConditionType.Language -> {
+            // With the original language unknown, neither "is" nor "is not" matches, so an exclusion
+            // built on it cannot remove every stream.
+            val chosen = values.isNotEmpty() && (stream.matchesAudioLanguages(values, title) ?: return false)
+            // Words typed in an older version of this condition still count.
             val words = text.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
             val reported = stream.clientResolve?.stream?.raw?.parsed?.languages.orEmpty().map { it.lowercase() }
             val haystack = stream.searchableText()
-            words.isNotEmpty() && words.any { word ->
+            chosen || words.any { word ->
                 reported.any { it == word || it.startsWith(word) } || wordPattern(word).containsMatchIn(haystack)
             }
         }
         ProfileConditionType.Quality, ProfileConditionType.Codec, ProfileConditionType.Hdr,
         ProfileConditionType.BitDepth, ProfileConditionType.Audio, ProfileConditionType.Edition ->
             ProfileTags.matchesAny(type, values, stream.searchableText())
+        ProfileConditionType.EmbeddedSubtitle -> stream.saysEmbeddedSubtitle()
         ProfileConditionType.Size -> {
             val gb = stream.fileSizeBytes()?.div(BYTES_PER_GB)
             gb != null && (minGb == null || gb >= minGb) && (maxGb == null || gb <= maxGb)
@@ -161,14 +170,23 @@ internal fun ProfileCondition.matches(stream: StreamItem, preferredHeight: Int):
     return result != negate
 }
 
-private fun List<ProfileCondition>.allMatch(stream: StreamItem, preferredHeight: Int): Boolean =
-    isNotEmpty() && all { it.matches(stream, preferredHeight) }
+private fun List<ProfileCondition>.allMatch(stream: StreamItem, preferredHeight: Int, title: ProfileTitle?): Boolean =
+    isNotEmpty() && all { it.matches(stream, preferredHeight, title) }
+
+/** Whether any rule or exclusion needs the title's original language. */
+internal fun DownloadProfile.usesOriginalAudio(): Boolean =
+    (rules.filter { it.enabled }.flatMap { it.conditions } + exclusions.flatMap { it.conditions })
+        .any { it.type == ProfileConditionType.Language && LANGUAGE_ORIGINAL in it.values }
 
 /** The streams that no exclusion of the [profile] removes. */
-internal fun DownloadProfile.applyExclusions(candidates: List<StreamItem>, preferredHeight: Int): List<StreamItem> {
+internal fun DownloadProfile.applyExclusions(
+    candidates: List<StreamItem>,
+    preferredHeight: Int,
+    title: ProfileTitle? = null,
+): List<StreamItem> {
     if (exclusions.isEmpty()) return candidates
     return candidates.filterNot { stream ->
-        exclusions.any { it.conditions.allMatch(stream, preferredHeight) }
+        exclusions.any { it.conditions.allMatch(stream, preferredHeight, title) }
     }
 }
 
@@ -176,10 +194,14 @@ internal fun DownloadProfile.applyExclusions(candidates: List<StreamItem>, prefe
  * The stream the first matching rule picks from [candidates] (already without the excluded ones),
  * or null when no rule matches, so the caller falls back to the addon ranking.
  */
-internal fun DownloadProfile.pickStream(candidates: List<StreamItem>, preferredHeight: Int): StreamItem? {
+internal fun DownloadProfile.pickStream(
+    candidates: List<StreamItem>,
+    preferredHeight: Int,
+    title: ProfileTitle? = null,
+): StreamItem? {
     for (rule in rules) {
         if (!rule.enabled) continue
-        val matches = candidates.filter { rule.conditions.allMatch(it, preferredHeight) }
+        val matches = candidates.filter { rule.conditions.allMatch(it, preferredHeight, title) }
         if (matches.isEmpty()) continue
         return when (rule.pick) {
             ProfilePick.First -> matches.first()
