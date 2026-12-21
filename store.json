@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.8",
+          "buildVersion": "195",
+          "date": "2026-12-21T08:56:01Z",
+          "localizedDescription": "## Highlights\n\nMerged with upstream NuvioMobile (up to 1.1.0-beta.10). Among the changes:\n\n- MDBList scrobbling uses the v2 endpoints and sends the completion threshold; paused playback is handled correctly.\n- Rewatch tracking and library statuses.\n- Subtitle sync panel; external add-on ASS subtitles stay synced and visible in libass.\n- Home catalogs honor \"show in home\" and required extras.\n- The calendar leaves out dropped and paused series.\n- Removed the View details button from the home hero.\n- Updated translations (Italian, French, Greek, Hungarian, Vietnamese, Brazilian Portuguese).\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.7...v1.0.8\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.8/nuvio-1.0.8-full-release.ipa",
+          "size": 94131498,
+          "sha256": "80b98e3da71467c84f4d3174d5fdcccd4d7c957e030f4d25731d8fca5cb8f878",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.7",
           "buildVersion": "194",
           "date": "2026-12-14T06:14:32Z",
