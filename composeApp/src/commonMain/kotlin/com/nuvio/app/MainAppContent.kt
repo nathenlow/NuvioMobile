@@ -67,6 +67,9 @@ import com.nuvio.app.core.auth.DeviceSessionRegistration
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.deeplink.AppDeepLink
 import com.nuvio.app.core.deeplink.AppDeepLinkRepository
+import com.nuvio.app.features.downloads.ProfileShare
+import com.nuvio.app.features.downloads.ProfileShareImportDialog
+import nuvio.composeapp.generated.resources.profile_share_invalid
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.network.NetworkCondition
 import com.nuvio.app.core.network.NetworkStatusRepository
@@ -112,6 +115,9 @@ import com.nuvio.app.features.collection.CollectionSyncService
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.DownloadedTitle
+import com.nuvio.app.features.downloads.watchedDownloadsOf
+import com.nuvio.app.features.library.DownloadLibraryRequest
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.home.ContinueWatchingRewatchMarks
@@ -129,6 +135,8 @@ import com.nuvio.app.features.library.LocalLibraryMembershipLookup
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.LibrarySection
 import com.nuvio.app.features.library.rememberLibrarySectionTitleResolver
+import com.nuvio.app.features.library.LibraryHistorySort
+import com.nuvio.app.features.library.LibraryHistoryStatus
 import com.nuvio.app.features.library.LibrarySortOption
 import com.nuvio.app.features.library.LibrarySourceMode
 import com.nuvio.app.features.library.LibraryStatusAutomation
@@ -190,6 +198,8 @@ import com.nuvio.app.features.updater.AppUpdaterHost
 import com.nuvio.app.features.updater.AppUpdaterPlatform
 import com.nuvio.app.features.updater.rememberAppUpdaterController
 import com.nuvio.app.features.watched.WatchedRepository
+import com.nuvio.app.features.watched.WatchHistoryRepository
+import com.nuvio.app.features.watched.containsWatchHistoryTitle
 import com.nuvio.app.features.watching.application.WatchingActions
 import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.features.watching.application.canMarkWatched
@@ -302,6 +312,8 @@ internal fun MainAppContent(
         var showExitConfirmation by rememberSaveable { mutableStateOf(false) }
         var selectedPosterActionTarget by remember { mutableStateOf<PosterActionTarget?>(null) }
         var selectedPosterAnchor by remember { mutableStateOf<PosterZoomAnchor?>(null) }
+        var downloadedTitleToDelete by remember { mutableStateOf<DownloadedTitle?>(null) }
+        var downloadedTitleWatchedToDelete by remember { mutableStateOf<DownloadedTitle?>(null) }
         val posterOverlayHazeState = rememberHazeState()
         var selectedContinueWatchingForActions by remember { mutableStateOf<ContinueWatchingItem?>(null) }
         var selectedContinueWatchingZoomAnchor by remember { mutableStateOf<PosterZoomAnchor?>(null) }
@@ -668,10 +680,9 @@ internal fun MainAppContent(
                     DownloadsRepository.playableLocalFileUri(it) != null
                 }
                 if (hasPlayableDownload) {
+                    // Offline with downloads on the device: open the download library to watch them.
+                    DownloadLibraryRequest.request()
                     activateTab(AppScreenTab.Library)
-                    navController.navigate(DownloadsRoute(downloadsTitle)) {
-                        launchSingleTop = true
-                    }
                 }
             }
         }
@@ -763,6 +774,8 @@ internal fun MainAppContent(
         }
     }
 
+        ProfileShareImportDialog()
+
         LaunchedEffect(navController) {
             if (!ownsAppRuntime) return@LaunchedEffect
             AppDeepLinkRepository.pendingDeepLink.collectLatest { deepLink ->
@@ -813,6 +826,13 @@ internal fun MainAppContent(
                         activateTab(AppScreenTab.Library)
                         navController.navigate(DownloadsRoute(downloadsTitle)) {
                             launchSingleTop = true
+                        }
+                        AppDeepLinkRepository.markConsumed(deepLink)
+                    }
+
+                    is AppDeepLink.ProfileShare -> {
+                        if (!ProfileShare.offer(deepLink.data)) {
+                            NuvioToastController.show(getString(Res.string.profile_share_invalid))
                         }
                         AppDeepLinkRepository.markConsumed(deepLink)
                     }
@@ -901,7 +921,8 @@ internal fun MainAppContent(
                 sourceUrl = sourceUrl,
                 sourceHeaders = emptyMap(),
                 sourceResponseHeaders = emptyMap(),
-                externalSubtitles = DownloadSubtitles.localSubtitles(sourceUrl),
+                externalSubtitles = DownloadSubtitles.localSubtitles(sourceUrl)
+                    .also { DownloadSubtitles.retryIfIncomplete(item, sourceUrl) },
                 streamType = null,
                 logo = item.logo,
                 poster = item.poster,
@@ -1023,7 +1044,8 @@ internal fun MainAppContent(
                         sourceUrl = localSourceUrl,
                         sourceHeaders = emptyMap(),
                         sourceResponseHeaders = emptyMap(),
-                        externalSubtitles = DownloadSubtitles.localSubtitles(localSourceUrl),
+                        externalSubtitles = DownloadSubtitles.localSubtitles(localSourceUrl)
+                            .also { downloadedItem?.let { item -> DownloadSubtitles.retryIfIncomplete(item, localSourceUrl) } },
                         logo = logo,
                         poster = poster,
                         background = background,
@@ -1199,6 +1221,23 @@ internal fun MainAppContent(
         }
 
         val resolveLibrarySectionTitle = rememberLibrarySectionTitleResolver()
+        val movieShelfTitle = stringResource(Res.string.media_movie)
+        val seriesShelfTitle = stringResource(Res.string.media_series)
+
+        // View all of a History or Downloaded shelf opens the same catalog page the saved library uses.
+        val openLibraryShelf: (type: String, subtitle: String, target: CatalogTarget) -> Unit = { type, subtitle, target ->
+            val shelfTitle = if (type == "series") seriesShelfTitle else movieShelfTitle
+            val launchId = CatalogLaunchStore.put(CatalogLaunch(title = shelfTitle, subtitle = subtitle, target = target))
+            navController.navigate(CatalogRoute(launchId = launchId, title = shelfTitle, subtitle = subtitle))
+        }
+        val historyShelfSubtitle = stringResource(Res.string.library_source_history)
+        val downloadedShelfSubtitle = stringResource(Res.string.downloads_library_chip)
+        val onLibraryHistoryViewAllClick: (String, LibraryHistorySort, LibraryHistoryStatus) -> Unit = { type, sort, status ->
+            openLibraryShelf(type, historyShelfSubtitle, CatalogTarget.LibraryHistory(type, sort, status))
+        }
+        val onLibraryDownloadedViewAllClick: (String) -> Unit = { type ->
+            openLibraryShelf(type, downloadedShelfSubtitle, CatalogTarget.Downloaded(type))
+        }
 
         val onLibrarySectionViewAllClick: (LibrarySection, LibrarySortOption) -> Unit = { section, sortOption ->
             val sectionTitle = resolveLibrarySectionTitle(section.type, section.displayTitle)
@@ -1494,6 +1533,8 @@ internal fun MainAppContent(
                                     )
                                 },
                                 onLibrarySectionViewAllClick = onLibrarySectionViewAllClick,
+                                onLibraryHistoryViewAllClick = onLibraryHistoryViewAllClick,
+                                onLibraryDownloadedViewAllClick = onLibraryDownloadedViewAllClick,
                                 onCloudFilePlay = { item, file ->
                                     coroutineScope.launch {
                                         val resumeItem = WatchProgressRepository
@@ -1530,6 +1571,23 @@ internal fun MainAppContent(
                                     }
                                 },
                                 onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },
+                                onDownloadedTitleLongClick = { downloaded ->
+                                    openPosterActions(
+                                        PosterActionTarget(
+                                            preview = downloaded.toMetaPreview(),
+                                            downloadedTitle = downloaded,
+                                        ),
+                                    )
+                                },
+                                onDownloadedTitleClick = { downloaded ->
+                                    navController.navigate(
+                                        DetailRoute(
+                                            type = downloaded.metaType,
+                                            id = downloaded.metaId,
+                                            title = downloaded.title,
+                                        ),
+                                    )
+                                },
                                 onCalendarClick = { navController.navigate(CalendarRoute(calendarTitle)) },
                                 onContinueWatchingClick = onContinueWatchingClick,
                                 onContinueWatchingLongPress = onContinueWatchingLongPress,
@@ -1736,6 +1794,12 @@ internal fun MainAppContent(
                         onOpenDownload = ::openDownloadedItem,
                     )
                 }
+                entry<BulkDownloadRoute> { route ->
+                    BulkDownloadDestination(
+                        route = route,
+                        navController = navController,
+                    )
+                }
                 entry<CalendarRoute> { route ->
                     CalendarDestination(route = route, navController = navController)
                 }
@@ -1831,7 +1895,86 @@ internal fun MainAppContent(
             }
             }
 
-            selectedPosterActionTarget?.let { posterActionTarget ->
+            selectedPosterActionTarget?.takeIf { it.downloadedTitle != null }?.let { posterActionTarget ->
+                key(posterActionTarget) {
+                    val downloaded = checkNotNull(posterActionTarget.downloadedTitle)
+                    val preview = posterActionTarget.preview
+                    val downloadsUi by DownloadsRepository.uiState.collectAsStateWithLifecycle()
+                    val progressState by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
+                    val watchedDownloads = if (downloaded.isSeries) {
+                        downloadsUi.items.watchedDownloadsOf(downloaded.metaId, progressState)
+                    } else {
+                        emptyList()
+                    }
+                    NuvioPosterZoomActionOverlay(
+                        imageUrl = selectedPosterAnchor?.imageUrl ?: preview.poster,
+                        title = preview.name,
+                        subtitle = preview.releaseInfo
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { formatReleaseDateForDisplay(it) }
+                            ?: preview.type.replaceFirstChar { char ->
+                                if (char.isLowerCase()) char.titlecase() else char.toString()
+                            },
+                        anchor = selectedPosterAnchor,
+                        actions = listOfNotNull(
+                            PosterZoomOverlayAction(
+                                icon = Icons.Default.DeleteOutline,
+                                label = stringResource(Res.string.downloads_delete_watched_action),
+                                isDestructive = true,
+                                exitAnimation = PosterZoomOverlayExitAnimation.COLLAPSE,
+                                onSelected = { downloadedTitleWatchedToDelete = downloaded },
+                            ).takeIf { watchedDownloads.isNotEmpty() },
+                            PosterZoomOverlayAction(
+                                icon = Icons.Default.DeleteOutline,
+                                label = stringResource(Res.string.downloads_library_delete_action),
+                                isDestructive = true,
+                                exitAnimation = PosterZoomOverlayExitAnimation.COLLAPSE,
+                                onSelected = { downloadedTitleToDelete = downloaded },
+                            ),
+                        ),
+                        hazeState = posterOverlayHazeState,
+                        onDismissed = {
+                            selectedPosterActionTarget = null
+                            selectedPosterAnchor = null
+                        },
+                    )
+                }
+            }
+            downloadedTitleToDelete?.let { target ->
+                NuvioStatusModal(
+                    title = stringResource(Res.string.downloads_library_delete_title),
+                    message = stringResource(Res.string.downloads_library_delete_message),
+                    isVisible = true,
+                    destructive = true,
+                    confirmText = stringResource(Res.string.action_yes),
+                    dismissText = stringResource(Res.string.action_no),
+                    onConfirm = {
+                        downloadedTitleToDelete = null
+                        DownloadsRepository.deleteTitleDownloads(target.metaId)
+                    },
+                    onDismiss = { downloadedTitleToDelete = null },
+                )
+            }
+            downloadedTitleWatchedToDelete?.let { target ->
+                val downloadsUi by DownloadsRepository.uiState.collectAsStateWithLifecycle()
+                val progressState by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
+                val watchedDownloads = downloadsUi.items.watchedDownloadsOf(target.metaId, progressState)
+                NuvioStatusModal(
+                    title = stringResource(Res.string.downloads_delete_watched_title),
+                    message = stringResource(Res.string.downloads_delete_watched_message, watchedDownloads.size),
+                    isVisible = true,
+                    destructive = true,
+                    confirmText = stringResource(Res.string.action_yes),
+                    dismissText = stringResource(Res.string.action_no),
+                    onConfirm = {
+                        downloadedTitleWatchedToDelete = null
+                        DownloadsRepository.deleteDownloads(watchedDownloads.mapTo(hashSetOf()) { it.id })
+                    },
+                    onDismiss = { downloadedTitleWatchedToDelete = null },
+                )
+            }
+
+            selectedPosterActionTarget?.takeIf { it.downloadedTitle == null }?.let { posterActionTarget ->
                 key(posterActionTarget) {
                     val preview = posterActionTarget.preview
                     val isSaved = LibraryRepository.isSaved(preview.id, preview.type)
