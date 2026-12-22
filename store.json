@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.9",
+          "buildVersion": "196",
+          "date": "2026-12-22T19:46:56Z",
+          "localizedDescription": "## Highlights\n\n**Downloads on a USB drive** (Android and iOS)\n\n- Choose where new downloads are saved under Settings > Advanced > Download storage.\n- Move an episode, a series or everything between the device and the drive, both ways.\n- Titles on a drive are listed only while the drive is plugged in, on any device with this version.\n- When there is not enough space: split across storage, save to the drive, download what fits, delete watched episodes, pick smaller files, or continue anyway.\n- Stream and add-on addresses are not written to the drive.\n\n**On iOS**\n\n- Add the drive once by choosing a folder on it.\n- Downloads are saved on the device first, then moved to the drive while the app is open.\n- New and not yet tried on a physical drive.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.8...v1.0.9\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.9/nuvio-1.0.9-full-release.ipa",
+          "size": 94260308,
+          "sha256": "1d3d0471bf1fdc4691ad50a0372e80e8f1e953fd42cc75a2e2e11f305309a1fb",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.8",
           "buildVersion": "195",
           "date": "2026-12-21T08:56:01Z",
