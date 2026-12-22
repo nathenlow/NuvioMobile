@@ -7,6 +7,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application>
+        <!-- Holds files open on USB drives in a process of its own, so removing a drive cannot close the app. -->
+        <service
+            android:name="com.nuvio.app.features.downloads.DriveFileService"
+            android:process=":usbdrive"
+            android:exported="false" />
+        <provider
+            android:name="com.nuvio.app.features.downloads.DriveFileProvider"
+            android:authorities="${applicationId}.drive"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service
             android:name="com.nuvio.app.features.downloads.DownloadsTransferJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"

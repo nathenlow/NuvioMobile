@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.features.downloads.DownloadsDrive
 import com.nuvio.app.features.downloads.DownloadStorageMigrationDialog
 import com.nuvio.app.features.downloads.DownloadProfilesRepository
 import com.nuvio.app.features.downloads.DownloadProfilesSheet
@@ -325,7 +326,7 @@ private fun DownloadSettingsSection(isTablet: Boolean) {
                     Icon(Icons.Rounded.Add, contentDescription = null)
                 }
             }
-            if (storageVolumes.size > 1) {
+            if (storageVolumes.size > 1 || (DownloadsDrive.supported && !DownloadsDrive.detectsDrives)) {
                 SettingsGroupDivider(isTablet = isTablet)
                 val selected = storageVolumes.firstOrNull { it.id == DownloadsRepository.selectedStorageVolumeId() }
                     ?: storageVolumes.first()

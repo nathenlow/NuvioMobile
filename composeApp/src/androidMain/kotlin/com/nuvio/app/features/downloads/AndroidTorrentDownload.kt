@@ -15,18 +15,20 @@ internal suspend fun transferTorrentDownload(
     item: DownloadItem,
     source: DownloadTorrentSource,
     directory: File,
+    target: DownloadTarget? = null,
     onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
 ): File {
     P2pSettingsStorage.initialize(context)
     P2pStreamingEngine.initialize(context)
     val partial = File(directory, "${item.fileName}.part")
-    return transferFromTorrentStream(item, source, partialBytes = partial::length) { streamUrl ->
+    return transferFromTorrentStream(item, source, partialBytes = { target?.partialLength() ?: partial.length() }) { streamUrl ->
         transferAndroidDownload(
             item = item.copy(sourceUrl = streamUrl, sourceHeaders = emptyMap()),
             directory = directory,
             validator = null,
             client = torrentDownloadHttpClient,
+            target = target,
             onHeaders = onHeaders,
             onProgress = onProgress,
         )

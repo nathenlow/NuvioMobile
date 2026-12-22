@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +38,7 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.core.ui.themePalette
 import com.nuvio.app.features.p2p.P2pDownloadStreamStats
+import nuvio.composeapp.generated.resources.downloads_pending_drive
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_resume
 import nuvio.composeapp.generated.resources.action_retry
@@ -44,6 +46,9 @@ import nuvio.composeapp.generated.resources.compose_action_pause
 import nuvio.composeapp.generated.resources.details_actions_menu_label
 import nuvio.composeapp.generated.resources.downloads_downloading_count
 import nuvio.composeapp.generated.resources.downloads_episodes
+import nuvio.composeapp.generated.resources.downloads_on_drive
+import nuvio.composeapp.generated.resources.downloads_waiting_for_drive
+import nuvio.composeapp.generated.resources.downloads_waiting_for_space
 import nuvio.composeapp.generated.resources.downloads_speed
 import nuvio.composeapp.generated.resources.downloads_status_downloading
 import nuvio.composeapp.generated.resources.downloads_status_failed
@@ -80,6 +85,7 @@ internal fun ActiveDownloadRow(
             DownloadThumbnail(imageUrl = item.landscapeArtwork())
         },
         title = if (inShowPage) item.episodeDisplayTitle() else item.title,
+        onDrive = item.driveId != null,
         subtitle = if (inShowPage) null else item.episodeLabel(),
         onClick = onOpenActions,
         onLongClick = onOpenActions,
@@ -126,9 +132,11 @@ internal fun DownloadedMovieRow(
             DownloadPoster(item = item)
         },
         title = item.title,
-        subtitle = listOf(
+        onDrive = item.driveId != null,
+        subtitle = listOfNotNull(
             stringResource(Res.string.media_movie),
             formatBytes(item.sizeOnDiskBytes),
+            pendingDriveText(item),
         ).joinToString(DownloadTextSeparator),
         onClick = onPlay,
         onLongClick = onOpenActions,
@@ -148,6 +156,8 @@ internal fun DownloadedShowRow(
     sizeBytes: Long,
     downloadingCount: Int,
     onOpen: () -> Unit,
+    onDrive: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     DownloadRow(
@@ -155,13 +165,14 @@ internal fun DownloadedShowRow(
             DownloadPoster(item = cover)
         },
         title = cover.title,
+        onDrive = onDrive,
         subtitle = listOf(
             stringResource(Res.string.media_series),
             pluralStringResource(Res.plurals.downloads_episodes, episodeCount, episodeCount),
             formatBytes(sizeBytes),
         ).joinToString(DownloadTextSeparator),
         onClick = onOpen,
-        onLongClick = null,
+        onLongClick = onLongClick,
         footer = {
             if (downloadingCount > 0) {
                 StatusText(text = stringResource(Res.string.downloads_downloading_count, downloadingCount))
@@ -193,8 +204,10 @@ internal fun DownloadedEpisodeRow(
             )
         },
         title = item.episodeDisplayTitle(),
+        onDrive = item.driveId != null,
         subtitle = listOfNotNull(
             formatBytes(item.sizeOnDiskBytes),
+            pendingDriveText(item),
             watchStatusText(watchStatus),
         ).joinToString(DownloadTextSeparator),
         onClick = onPlay,
@@ -214,6 +227,7 @@ private fun DownloadRow(
     onLongClick: (() -> Unit)?,
     footer: @Composable ColumnScope.() -> Unit = {},
     trailing: @Composable () -> Unit = {},
+    onDrive: Boolean = false,
 ) {
     val tokens = MaterialTheme.nuvio
     Row(
@@ -228,13 +242,26 @@ private fun DownloadRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s2),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onDrive) {
+                    Icon(
+                        imageVector = Icons.Rounded.Usb,
+                        contentDescription = stringResource(Res.string.downloads_on_drive),
+                        tint = tokens.colors.textMuted,
+                        modifier = Modifier.size(NuvioTokens.Icon.sm),
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
@@ -363,6 +390,12 @@ private fun activeStatusText(item: DownloadItem, speedBytesPerSecond: Long?): St
     } else {
         formatBytes(item.downloadedBytes)
     }
+    if (item.waitingForDrive) {
+        return stringResource(Res.string.downloads_waiting_for_drive, transferred)
+    }
+    if (item.waitingForSpace) {
+        return stringResource(Res.string.downloads_waiting_for_space, transferred)
+    }
     if (item.status == DownloadStatus.Paused) {
         return stringResource(Res.string.downloads_status_paused, transferred)
     }
@@ -393,3 +426,8 @@ private fun watchStatusText(status: DownloadWatchStatus): String? = when {
     )
     else -> null
 }
+
+/** Said of a finished download that is still to go to its drive. */
+@Composable
+private fun pendingDriveText(item: DownloadItem): String? =
+    if (item.moveToDriveId == null) null else stringResource(Res.string.downloads_pending_drive)

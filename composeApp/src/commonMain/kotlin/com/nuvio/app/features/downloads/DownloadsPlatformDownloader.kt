@@ -63,6 +63,9 @@ internal expect object DownloadsPlatformDownloader {
      */
     val managesQueue: Boolean
 
+    /** Whether a download can be written straight to a drive; otherwise it is moved there when done. */
+    val writesToDrive: Boolean
+
     /** Whether the platform is holding this download back for a free slot. */
     fun isQueued(fileName: String): Boolean
 

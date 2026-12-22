@@ -63,6 +63,11 @@ import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.downloads_delete_drive_message
+import nuvio.composeapp.generated.resources.downloads_drive_not_now
+import nuvio.composeapp.generated.resources.downloads_drive_found_message
+import nuvio.composeapp.generated.resources.downloads_drive_found
+import nuvio.composeapp.generated.resources.downloads_drive_choose
 import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.action_no
 import nuvio.composeapp.generated.resources.action_yes
@@ -125,10 +130,14 @@ fun DownloadsScreen(
     var actionsItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var switchItemId by rememberSaveable { mutableStateOf<String?>(null) }
+    var moveShowId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingMove by remember { mutableStateOf<DownloadMove?>(null) }
     val speeds = rememberDownloadSpeeds(uiState.items)
     val watchStatusOf = remember(watchProgressState, watchedState) {
         { item: DownloadItem -> item.watchStatus(watchProgressState) }
     }
+    val driveState by DownloadsDrive.state.collectAsStateWithLifecycle()
+    val pickDriveFolder = rememberDriveFolderPicker()
     var confirmCancelAll by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -198,6 +207,9 @@ fun DownloadsScreen(
 
         val showId = selectedShowId
         if (showId == null) {
+            driveState.unapprovedLabel?.let { label ->
+                item(key = "drive_found") { DriveFoundNotice(label = label, onChoose = pickDriveFolder) }
+            }
             downloadsRootContent(
                 items = uiState.items,
                 queuedIds = uiState.queuedIds,
@@ -210,6 +222,7 @@ fun DownloadsScreen(
                     onNavigateToShow?.invoke(item.parentMetaId, item.title) ?: run { selectedShowId = item.parentMetaId }
                 },
                 onOpenActions = onOpenActions,
+                onHoldShow = { item -> if (driveState.drives.isNotEmpty()) moveShowId = item.parentMetaId },
             )
         } else {
             downloadsShowContent(
@@ -227,6 +240,8 @@ fun DownloadsScreen(
     val actionsItem = actionsItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }
     val unfinishedItem = actionsItem?.takeIf { it.status != DownloadStatus.Completed }
     val unfinishedEpisode = unfinishedItem?.takeIf { it.isEpisode }
+    val driveConnected = driveState.drives.isNotEmpty()
+    fun showEpisodes(showId: String) = uiState.items.filter { it.isEpisode && it.parentMetaId == showId }
     DownloadActionSheet(
         item = actionsItem,
         watchStatus = actionsItem?.let(watchStatusOf) ?: DownloadWatchStatus(),
@@ -240,7 +255,33 @@ fun DownloadsScreen(
         onCancelSeries = unfinishedEpisode?.let { { cancelUnfinished(it.parentMetaId) } },
         // Any download that is not finished, not only a failed one, can be moved to another stream.
         onSwitchStream = unfinishedItem?.let { { switchItemId = it.id } },
+        moves = actionsItem?.let { item ->
+            downloadMoves(listOf(item), driveConnected, wholeSeries = false) + if (item.isEpisode) {
+                // The whole-series rows are only worth showing when they cover more than this episode.
+                downloadMoves(showEpisodes(item.parentMetaId), driveConnected, wholeSeries = true)
+                    .filter { it.ids != setOf(item.id) }
+            } else {
+                emptyList()
+            }
+        }.orEmpty(),
+        onMove = { pendingMove = it },
     )
+
+    moveShowId?.let { id ->
+        val moves = downloadMoves(showEpisodes(id), driveConnected, wholeSeries = true)
+        if (moves.isNotEmpty()) {
+            MoveShowSheet(
+                moves = moves,
+                onMove = {
+                    moveShowId = null
+                    pendingMove = it
+                },
+                onDismiss = { moveShowId = null },
+            )
+        }
+    }
+    DownloadStorageMigrationDialog()
+    pendingMove?.let { move -> ConfirmDownloadMove(move, onDismiss = { pendingMove = null }) }
 
     val switchItem = switchItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }
     if (switchItem != null) {
@@ -286,6 +327,7 @@ private fun LazyListScope.downloadsRootContent(
     onPlay: (DownloadItem) -> Unit,
     onOpenShow: (DownloadItem) -> Unit,
     onOpenActions: (DownloadItem) -> Unit,
+    onHoldShow: (DownloadItem) -> Unit,
 ) {
     if (items.isEmpty()) {
         item(key = "empty") {
@@ -389,7 +431,9 @@ private fun LazyListScope.downloadsRootContent(
                     episodeCount = entry.episodes.size,
                     sizeBytes = entry.episodes.sumOf { it.sizeOnDiskBytes },
                     downloadingCount = entry.downloadingCount,
+                    onDrive = entry.episodes.any { it.driveId != null },
                     onOpen = { onOpenShow(entry.episodes.first()) },
+                    onLongClick = { onHoldShow(entry.episodes.first()) },
                 )
             }
         }
@@ -551,7 +595,9 @@ private fun DeleteDownloadDialog(
     val sizeBytes = item.sizeOnDiskBytes
     NuvioStatusModal(
         title = stringResource(Res.string.downloads_delete_title, name),
-        message = if (sizeBytes > 0L) {
+        message = if (item.isOnDriveLibrary) {
+            stringResource(Res.string.downloads_delete_drive_message)
+        } else if (sizeBytes > 0L) {
             stringResource(Res.string.downloads_delete_message, formatBytes(sizeBytes))
         } else {
             stringResource(Res.string.action_delete_confirm_message)
@@ -715,4 +761,23 @@ private fun SwitchFailedDownloadStream(
             }
         },
     )
+}
+
+/** Offered when a removable drive is connected whose folder the app may not read yet. */
+@Composable
+private fun DriveFoundNotice(label: String, onChoose: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SectionHeader(
+            title = stringResource(Res.string.downloads_drive_found, label),
+            actions = listOf(
+                stringResource(Res.string.downloads_drive_choose) to onChoose,
+                stringResource(Res.string.downloads_drive_not_now) to { DownloadsDrive.dismissUnapproved() },
+            ),
+        )
+        Text(
+            text = stringResource(Res.string.downloads_drive_found_message),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }

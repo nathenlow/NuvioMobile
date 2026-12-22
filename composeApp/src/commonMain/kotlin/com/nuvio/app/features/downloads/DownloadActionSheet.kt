@@ -62,6 +62,8 @@ internal fun DownloadActionSheet(
     onCancelSeries: (() -> Unit)? = null,
     /** Offered for a download that is not finished: restart it with another stream of the episode. */
     onSwitchStream: (() -> Unit)? = null,
+    moves: List<DownloadMove> = emptyList(),
+    onMove: (DownloadMove) -> Unit = {},
 ) {
     if (item == null) return
     val tokens = MaterialTheme.nuvio
@@ -142,6 +144,7 @@ internal fun DownloadActionSheet(
                     onClick = { dismissAfter(action) },
                 )
             }
+            moves.forEach { move -> DownloadMoveRow(move) { dismissAfter { onMove(move) } } }
             NuvioBottomSheetActionRow(
                 icon = Icons.Rounded.Info,
                 title = stringResource(Res.string.cw_action_go_to_details),

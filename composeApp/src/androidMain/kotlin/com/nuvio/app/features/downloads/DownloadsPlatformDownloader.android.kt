@@ -1,7 +1,11 @@
 package com.nuvio.app.features.downloads
 
+import java.io.FileOutputStream
+import android.os.ParcelFileDescriptor
+import android.net.Uri
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,11 +28,13 @@ internal actual object DownloadsPlatformDownloader {
 
     fun initialize(context: Context) {
         scheduler(context)
+        DownloadsDrive.initialize(context)
     }
 
     @Synchronized
     internal fun scheduler(context: Context): AndroidDownloadScheduler {
         appContext = context.applicationContext
+        DownloadsDrive.initialize(context)
         return downloadScheduler ?: AndroidDownloadScheduler(context.applicationContext).also { downloadScheduler = it }
     }
 
@@ -74,9 +80,16 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
+        appContext?.let { context ->
+            DownloadsDrive.parseVideoUri(context, localFileUri)?.let { (driveId, fileName) ->
+                return DownloadsDrive.delete(context, driveId, fileName)
+            }
+        }
         val file = localFileUri.toLocalFileOrNull() ?: return false
         return runCatching { file.delete() }.getOrDefault(false)
     }
+
+    actual val writesToDrive: Boolean = true
 
     actual val managesQueue: Boolean = true
 
@@ -95,7 +108,12 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun storageVolumes(): List<DownloadStorageVolume> {
         val context = appContext ?: return emptyList()
-        return AndroidDownloadStorage.volumes(context).map {
+        val drives = DownloadsDrive.state.value.drives
+        // An SD card with an allowed folder is listed once, unless downloads are still in the app's folder on it.
+        val folders = AndroidDownloadStorage.volumes(context).filterNot { volume ->
+            drives.any { volume.id == "volume:" + driveUuid(it.id) } && volume.directory.list().isNullOrEmpty()
+        }
+        return drives + folders.map {
             DownloadStorageVolume(
                 id = it.id,
                 label = it.label,
@@ -108,6 +126,8 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun selectedStorageVolumeId(): String {
         val context = appContext ?: return AndroidDownloadStorage.INTERNAL_ID
+        // A chosen drive stays chosen while it is unplugged; downloads for it wait.
+        DownloadsStorage.loadStorageVolumeId()?.takeIf(::isDriveVolumeId)?.let { return it }
         return AndroidDownloadStorage.currentVolume(context).id
     }
 
@@ -117,6 +137,7 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun storageVolumeIdOf(item: DownloadItem): String? {
         val context = appContext ?: return null
+        item.driveId?.let { return it }
         item.localFileUri?.toLocalFileOrNull()?.takeIf { it.exists() }?.let {
             return AndroidDownloadStorage.volumeIdOf(context, it)
         }
@@ -127,6 +148,7 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun isOnDisconnectedStorage(localFileUri: String?): Boolean {
         val context = appContext ?: return false
+        DownloadsDrive.parseVideoUri(context, localFileUri)?.let { (driveId, _) -> return !isDriveConnected(driveId) }
         val file = localFileUri?.toLocalFileOrNull() ?: return false
         return AndroidDownloadStorage.isOnDisconnectedStorage(context, file)
     }
@@ -134,6 +156,8 @@ internal actual object DownloadsPlatformDownloader {
     actual suspend fun moveToVolume(item: DownloadItem, volumeId: String, onBytes: (Long) -> Unit): DownloadItem =
         withContext(Dispatchers.IO) {
             val context = checkNotNull(appContext) { "Downloads are not initialized" }
+            if (isDriveVolumeId(volumeId)) return@withContext moveToDrive(context, item, volumeId, onBytes)
+            if (item.driveId != null) return@withContext moveFromDrive(context, item, volumeId, onBytes)
             val target = AndroidDownloadStorage.volumes(context).firstOrNull { it.id == volumeId }
                 ?: error("That storage is not connected")
             check(target.directory.isDirectory || target.directory.mkdirs()) { "Cannot create the downloads folder" }
@@ -150,6 +174,86 @@ internal actual object DownloadsPlatformDownloader {
         }
 
 
+    private fun isDriveConnected(driveId: String): Boolean =
+        DownloadsDrive.state.value.drives.any { it.id == driveId }
+
+    /** Copies a finished download to a drive; the device's copy goes only once the drive has it all. */
+    private suspend fun moveToDrive(
+        context: Context,
+        item: DownloadItem,
+        driveId: String,
+        onBytes: (Long) -> Unit,
+    ): DownloadItem {
+        check(Build.VERSION.SDK_INT >= 26)
+        val video = item.localFileUri?.toLocalFileOrNull()?.takeIf { it.exists() } ?: return item
+        val root = DownloadsDrive.root(context, driveId) ?: error("That storage is not connected")
+        DriveFiles.bind(context)
+        val job = currentCoroutineContext()
+        try {
+            DriveDownloadTarget(context, root, item.fileName).copyFrom(video, onBytes) { job.ensureActive() }
+        } catch (error: Throwable) {
+            runCatching { DownloadsDrive.deletePartial(context, item.fileName) }
+            throw error
+        }
+        val shadow = File(DownloadsDrive.shadowDirectory(context, root.uuid).apply { mkdirs() }, item.fileName)
+        listOf(".subtitles", ".artwork").forEach { suffix ->
+            File(video.path + suffix).takeIf { it.isDirectory }?.copyRecursively(File(shadow.path + suffix), overwrite = true)
+        }
+        val moved = item.copy(
+            driveId = driveId,
+            localFileUri = DownloadsDrive.videoUri(context, root.uuid, item.fileName).toString(),
+        )
+        DownloadsDrive.publishCompleted(context, root, moved)
+        video.delete()
+        listOf(".subtitles", ".artwork").forEach { File(video.path + it).deleteRecursively() }
+        DownloadsDrive.refresh()
+        return moved
+    }
+
+    /** Copies a drive video to the device. The drive's copy is deleted once the device's one is listed. */
+    private suspend fun moveFromDrive(
+        context: Context,
+        item: DownloadItem,
+        volumeId: String,
+        onBytes: (Long) -> Unit,
+    ): DownloadItem {
+        check(Build.VERSION.SDK_INT >= 26)
+        val (driveId, fileName) = DownloadsDrive.parseVideoUri(context, item.localFileUri) ?: return item
+        val target = AndroidDownloadStorage.volumes(context).firstOrNull { it.id == volumeId }
+            ?: error("That storage is not connected")
+        check(target.directory.isDirectory || target.directory.mkdirs()) { "Cannot create the downloads folder" }
+        DriveFiles.bind(context)
+        val source = DownloadsDrive.documentFor(context, Uri.parse(item.localFileUri))
+            ?: error("That storage is not connected")
+        val video = File(target.directory, fileName)
+        val partial = File(target.directory, "$fileName.part")
+        val job = currentCoroutineContext()
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(DriveFiles.open(source, "r")).use { input ->
+                FileOutputStream(partial).use { output ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        job.ensureActive()
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        onBytes(read.toLong())
+                    }
+                    output.fd.sync()
+                }
+            }
+            // A drive pulled mid-way can end the read early without an error.
+            check(partial.length() == item.sizeOnDiskBytes && partial.renameTo(video)) { "The copy is incomplete" }
+        } finally {
+            partial.delete()
+        }
+        val shadow = File(DownloadsDrive.shadowDirectory(context, driveUuid(driveId)), fileName)
+        listOf(".subtitles", ".artwork").forEach { suffix ->
+            File(shadow.path + suffix).takeIf { it.isDirectory }?.copyRecursively(File(video.path + suffix), overwrite = true)
+        }
+        return item.copy(driveId = null, fileName = fileName, localFileUri = video.toURI().toString())
+    }
+
     actual fun removePartialFile(destinationFileName: String): Boolean {
         val scheduler = downloadScheduler ?: return false
         scheduler.remove(destinationFileName)
@@ -157,6 +261,12 @@ internal actual object DownloadsPlatformDownloader {
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
+        // A drive video is there exactly when its drive is; a device file of the same name is not it.
+        appContext?.let { context ->
+            DownloadsDrive.parseVideoUri(context, localFileUri)?.let { (driveId, _) ->
+                return localFileUri?.takeIf { isDriveConnected(driveId) }
+            }
+        }
         localFileUri
             ?.toLocalFileOrNull()
             ?.takeIf { it.exists() }

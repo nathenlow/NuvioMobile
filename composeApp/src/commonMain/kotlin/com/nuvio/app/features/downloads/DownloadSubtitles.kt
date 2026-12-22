@@ -105,13 +105,19 @@ internal object DownloadSubtitles {
     }
 
     fun localSubtitles(localVideoUri: String): List<StreamSubtitle> {
-        if (!localVideoUri.startsWith("file:")) return emptyList()
+        if (!localVideoUri.hasSideFiles()) return emptyList()
         val storage = DownloadSubtitleStorage(localVideoUri)
         return readManifest(storage).tracks.mapNotNull { track ->
             val uri = storage.localFileUri(track.fileName) ?: return@mapNotNull null
             StreamSubtitle(url = uri, language = track.language, name = track.name, fromAddon = track.fromAddon, sourceUrl = track.sourceUrl)
         }
     }
+
+    /** The saved manifest without the addresses the subtitles came from, which can carry account keys. */
+    fun manifestWithoutAddresses(text: String): String? =
+        runCatching { json.decodeFromString<SubtitleManifest>(text) }.getOrNull()?.let { manifest ->
+            json.encodeToString(manifest.copy(tracks = manifest.tracks.map { it.copy(sourceUrl = "saved:${it.fileName}") }))
+        }
 
     private fun readManifest(storage: DownloadSubtitleStorage): SubtitleManifest =
         runCatching {

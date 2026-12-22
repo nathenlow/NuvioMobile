@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.download_failed
@@ -80,6 +83,9 @@ fun pauseDownloadsForAppBackground() {
 
 fun resumeDownloadsForAppForeground() {
     endTorrentBackgroundTask()
+    // A drive may have been plugged in or pulled while the app was away.
+    DownloadsDrive.refresh()
+    DownloadsRepository.movePendingToDrive()
     val pausedIds = backgroundPausedTorrentIds.toList()
     backgroundPausedTorrentIds.clear()
     pausedIds.forEach(DownloadsRepository::resumeDownload)
@@ -168,6 +174,8 @@ internal actual object DownloadsPlatformDownloader {
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
         val path = localFileUri.toLocalPath() ?: return false
+        // A file on a drive: never fall back to a device file that happens to share its name.
+        if (isDrivePath(path)) return DownloadsDrive.delete(path)
         if (NSFileManager.defaultManager.fileExistsAtPath(path)) {
             return removePathIfExists(path)
         }
@@ -176,20 +184,64 @@ internal actual object DownloadsPlatformDownloader {
         return removePathIfExists("${downloadsDirectoryPath()}/$fileName")
     }
 
+    actual val writesToDrive: Boolean = false
+
     actual val managesQueue: Boolean = true
 
-    actual fun storageVolumes(): List<DownloadStorageVolume> =
-        listOf(DownloadStorageVolume(id = "internal", label = "", removable = false, freeBytes = 0L, totalBytes = 0L))
+    actual fun storageVolumes(): List<DownloadStorageVolume> {
+        // No total size for the device: iOS downloads are not second-guessed for space.
+        val device = DownloadStorageVolume(
+            id = "internal",
+            label = "",
+            removable = false,
+            freeBytes = fileSystemSpace(downloadsDirectoryPath()).first,
+            totalBytes = 0L,
+        )
+        return listOf(device) + DownloadsDrive.state.value.drives
+    }
 
-    actual fun selectedStorageVolumeId(): String = "internal"
+    actual fun selectedStorageVolumeId(): String =
+        DownloadsStorage.loadStorageVolumeId()?.takeIf(::isDriveVolumeId) ?: "internal"
 
-    actual fun selectStorageVolume(volumeId: String) = Unit
+    actual fun selectStorageVolume(volumeId: String) {
+        DownloadsStorage.saveStorageVolumeId(volumeId)
+    }
 
-    actual fun storageVolumeIdOf(item: DownloadItem): String? = "internal"
+    actual fun storageVolumeIdOf(item: DownloadItem): String? = item.driveId ?: "internal"
 
-    actual fun isOnDisconnectedStorage(localFileUri: String?): Boolean = false
+    actual fun isOnDisconnectedStorage(localFileUri: String?): Boolean {
+        val path = localFileUri?.toLocalPath() ?: return false
+        return isDrivePath(path) && DownloadsDrive.rootOf(path) == null
+    }
 
-    actual suspend fun moveToVolume(item: DownloadItem, volumeId: String, onBytes: (Long) -> Unit): DownloadItem = item
+    actual suspend fun moveToVolume(item: DownloadItem, volumeId: String, onBytes: (Long) -> Unit): DownloadItem =
+        withContext(Dispatchers.Default) {
+            val job = currentCoroutineContext()
+            // Time to finish the copy if the app is left while it runs.
+            val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("nuvio-drive-copy", null)
+            try {
+                val source = item.localFileUri?.toLocalPath() ?: return@withContext item
+                if (isDriveVolumeId(volumeId)) {
+                    if (item.driveId != null) return@withContext item
+                    val root = DownloadsDrive.root(volumeId) ?: error("That storage is not connected")
+                    val video = resolveLocalFileUri(item.localFileUri, item.fileName)?.toLocalPath() ?: return@withContext item
+                    val target = "${root.path}/${item.fileName}"
+                    copyVideo(video, target, onBytes) { job.ensureActive() }
+                    DownloadsDrive.publish(item, video, root)
+                    listOf("", ".subtitles", ".artwork").forEach { removePathIfExists(video + it) }
+                    DownloadsDrive.refresh()
+                    item.copy(driveId = volumeId, localFileUri = NSURL.fileURLWithPath(target).absoluteString)
+                } else {
+                    if (item.driveId == null) return@withContext item
+                    val target = "${downloadsDirectoryPath()}/${item.fileName}"
+                    copyVideo(source, target, onBytes) { job.ensureActive() }
+                    listOf(".subtitles", ".artwork").forEach { copySideFolder(source + it, target + it) }
+                    item.copy(driveId = null, localFileUri = NSURL.fileURLWithPath(target).absoluteString)
+                }
+            } finally {
+                UIApplication.sharedApplication.endBackgroundTask(task)
+            }
+        }
 
     actual fun isQueued(fileName: String): Boolean = IosBackgroundDownloads.isQueued(fileName)
 
@@ -210,6 +262,11 @@ internal actual object DownloadsPlatformDownloader {
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
+        localFileUri?.toLocalPath()?.takeIf(::isDrivePath)?.let { path ->
+            return localFileUri.takeIf {
+                DownloadsDrive.rootOf(path) != null && NSFileManager.defaultManager.fileExistsAtPath(path)
+            }
+        }
         localFileUri?.toLocalPath()
             ?.takeIf { NSFileManager.defaultManager.fileExistsAtPath(it) }
             ?.let { path ->
@@ -620,6 +677,9 @@ internal fun fileSizeOrNull(path: String): Long? {
         else -> null
     }
 }
+
+/** Every download on the device is under the app's downloads folder; anything else is on a drive. */
+private fun isDrivePath(path: String): Boolean = "/Documents/nuvio_downloads/" !in path
 
 private fun String.toLocalPath(): String? {
     val value = trim()

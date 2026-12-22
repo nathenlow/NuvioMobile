@@ -56,9 +56,13 @@ internal actual object DownloadsStorage {
         NSUserDefaults.standardUserDefaults.setObject(payload, forKey = profilesKey)
     }
 
-    actual fun loadStorageVolumeId(): String? = null
+    // Device-wide, like the other storage settings.
+    actual fun loadStorageVolumeId(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey("download_storage_volume")
 
-    actual fun saveStorageVolumeId(value: String) = Unit
+    actual fun saveStorageVolumeId(value: String) {
+        NSUserDefaults.standardUserDefaults.setObject(value, forKey = "download_storage_volume")
+    }
 
     actual fun saveMaxConcurrentDownloads(value: Int) {
         NSUserDefaults.standardUserDefaults.setInteger(value.toLong(), forKey = maxConcurrentKey)

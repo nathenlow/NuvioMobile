@@ -35,7 +35,13 @@ internal class AndroidDownloadStore(private val directory: File) {
         val previous = get(item.fileName)?.takeIf { it.item.id == item.id }
         if (previous?.item?.status == DownloadStatus.Downloading) return@synchronized previous
         val transfer = AndroidDownloadTransfer(
-            item = item.copy(status = DownloadStatus.Downloading, errorMessage = null, localFileUri = null),
+            item = item.copy(
+                status = DownloadStatus.Downloading,
+                errorMessage = null,
+                localFileUri = null,
+                waitingForDrive = false,
+                waitingForSpace = false,
+            ),
             jobId = previous?.jobId ?: ((state.value.values.maxOfOrNull { it.jobId } ?: 0) + 1),
             generation = UUID.randomUUID().toString(),
             validator = previous?.validator,

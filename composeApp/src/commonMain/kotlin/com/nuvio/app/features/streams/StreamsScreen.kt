@@ -71,6 +71,9 @@ import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.featherArtwork
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
+import com.nuvio.app.features.downloads.needsSpacePrompt
+import com.nuvio.app.features.downloads.SpaceRequest
+import com.nuvio.app.features.downloads.NotEnoughSpaceSheet
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadSubtitles
@@ -178,6 +181,8 @@ fun StreamsScreen(
     val clipboardManager = LocalClipboardManager.current
     val streamLinkCopiedText = stringResource(Res.string.streams_link_copied)
     val noDirectStreamLinkText = stringResource(Res.string.streams_no_direct_link)
+    /** A single download that does not fit, with what to run once the user has chosen. */
+    var spacePrompt by remember { mutableStateOf<Pair<SpaceRequest, (String) -> Unit>?>(null) }
     var streamActionsTarget by remember(videoId) { mutableStateOf<StreamItem?>(null) }
     val downloadScope = rememberCoroutineScope()
     var preferredFilterApplied by remember(videoId) { mutableStateOf(false) }
@@ -319,6 +324,17 @@ fun StreamsScreen(
         }
 
 
+        spacePrompt?.let { (request, enqueue) ->
+            NotEnoughSpaceSheet(
+                requests = listOf(request),
+                onQueue = { targets ->
+                    spacePrompt = null
+                    targets[request.key]?.let(enqueue)
+                },
+                onDismiss = { spacePrompt = null },
+            )
+        }
+
         StreamActionsSheet(
             stream = streamActionsTarget,
             externalPlayerEnabled = playerSettings.externalPlayerEnabled,
@@ -358,7 +374,12 @@ fun StreamsScreen(
                 }
             },
             onDownload = { stream ->
-                fun enqueueDownload(downloadStream: StreamItem) {
+                fun enqueueDownload(downloadStream: StreamItem, targetVolumeId: String? = null) {
+                    val request = SpaceRequest(videoId, title, downloadStream.behaviorHints.videoSize)
+                    if (targetVolumeId == null && needsSpacePrompt(listOf(request))) {
+                        spacePrompt = request to { chosen -> enqueueDownload(downloadStream, chosen) }
+                        return
+                    }
                     val result = DownloadsRepository.enqueueFromStream(
                         contentType = type,
                         videoId = videoId,
@@ -373,6 +394,7 @@ fun StreamsScreen(
                         episodeTitle = episodeTitle,
                         episodeThumbnail = episodeThumbnail,
                         stream = downloadStream,
+                        targetVolumeId = targetVolumeId,
                     )
                     NuvioToastController.show(result.toastMessage())
                 }

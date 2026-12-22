@@ -2266,7 +2266,12 @@ private class NuvioLibmpvView(
     }
 
     private fun String.toMpvSource(): String =
-        if (!startsWith("file:", ignoreCase = true)) {
+        if (startsWith("content://${context.packageName}.drive/")) {
+            // mpv takes no content addresses, so it gets the open file, which it closes itself.
+            runCatching {
+                context.contentResolver.openFileDescriptor(Uri.parse(this), "r")!!.detachFd()
+            }.map { "fdclose://$it" }.getOrDefault(this)
+        } else if (!startsWith("file:", ignoreCase = true)) {
             this
         } else {
             runCatching { File(URI(this)).absolutePath }.getOrDefault(this)

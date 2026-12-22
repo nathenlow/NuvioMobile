@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +70,9 @@ fun DownloadStorageSheet(onDismiss: () -> Unit) {
         DownloadsRepository.ensureLoaded()
         DownloadsRepository.uiState
     }.collectAsStateWithLifecycle()
-    val volumes = remember { DownloadsRepository.storageVolumes() }
+    val driveState by DownloadsDrive.state.collectAsStateWithLifecycle()
+    val pickDriveFolder = rememberDriveFolderPicker()
+    val volumes = remember(driveState.drives) { DownloadsRepository.storageVolumes() }
     var selectedId by remember { mutableStateOf(DownloadsRepository.selectedStorageVolumeId()) }
     var moveTarget by remember { mutableStateOf<DownloadStorageVolume?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -86,69 +89,112 @@ fun DownloadStorageSheet(onDismiss: () -> Unit) {
         DownloadsRepository.downloadsOutsideStorage(selectedId).size
     }
 
-    NuvioModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = nuvioSafeBottomPadding(16.dp)),
-        ) {
-            Text(
-                text = stringResource(Res.string.downloads_storage_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            )
-            Text(
-                text = stringResource(Res.string.downloads_storage_sheet_description),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
-            NuvioBottomSheetDivider()
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                volumes.forEach { volume ->
-                    NuvioBottomSheetActionRow(
-                        icon = if (volume.removable) Icons.Rounded.SdStorage else Icons.Rounded.Smartphone,
-                        title = downloadStorageName(volume),
-                        selected = volume.id == selectedId,
-                        onClick = {
-                            DownloadsRepository.selectStorageVolume(volume.id)
-                            selectedId = volume.id
-                            if (DownloadsRepository.downloadsOutsideStorage(volume.id).isNotEmpty()) {
-                                moveTarget = volume
-                            }
-                        },
-                        trailingContent = {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    // iOS draws a sheet above dialogs, so the sheet makes way for the question about moving.
+    if (moveTarget == null) {
+        NuvioModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = nuvioSafeBottomPadding(16.dp)),
+            ) {
+                Text(
+                    text = stringResource(Res.string.downloads_storage_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+                Text(
+                    text = stringResource(Res.string.downloads_storage_sheet_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+                NuvioBottomSheetDivider()
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    volumes.forEach { volume ->
+                        NuvioBottomSheetActionRow(
+                            icon = when {
+                                isDriveVolumeId(volume.id) -> Icons.Rounded.Usb
+                                volume.removable -> Icons.Rounded.SdStorage
+                                else -> Icons.Rounded.Smartphone
+                            },
+                            title = downloadStorageName(volume),
+                            selected = volume.id == selectedId,
+                            onClick = {
+                                DownloadsRepository.selectStorageVolume(volume.id)
+                                selectedId = volume.id
+                                if (DownloadsRepository.downloadsOutsideStorage(volume.id).isNotEmpty()) {
+                                    moveTarget = volume
+                                }
+                            },
+                            trailingContent = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(Res.string.downloads_storage_count, counts[volume.id] ?: 0),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(Res.string.downloads_storage_free, formatStorageBytes(volume.freeBytes)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    if (DownloadsDrive.supported) {
+                        // The chosen drive stays chosen while unplugged, so say so.
+                        if (isDriveVolumeId(selectedId) && volumes.none { it.id == selectedId }) {
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Rounded.Usb,
+                                title = stringResource(Res.string.downloads_storage_drive_missing),
+                                selected = true,
+                                onClick = {},
+                            )
+                        }
+                        if (driveState.unapprovedLabel != null || !DownloadsDrive.detectsDrives) {
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Rounded.Usb,
+                                title = stringResource(Res.string.downloads_storage_add_drive),
+                                onClick = pickDriveFolder,
+                                trailingContent = {
+                                    Text(
+                                        text = stringResource(Res.string.downloads_storage_add_drive_description),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                        } else if (driveState.drives.isEmpty()) {
+                            val connectMessage = stringResource(Res.string.downloads_storage_connect_drive_message)
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Rounded.Usb,
+                                title = stringResource(Res.string.downloads_storage_connect_drive),
+                                onClick = {
+                                    // The row turns into "Add a USB drive" as soon as one is detected.
+                                    DownloadsDrive.refresh()
+                                    NuvioToastController.show(connectMessage)
+                                },
+                            )
+                        }
+                    }
+                    if (outsideSelected > 0) {
+                        NuvioBottomSheetDivider()
+                        NuvioBottomSheetActionRow(
+                            icon = Icons.Rounded.Download,
+                            title = stringResource(Res.string.downloads_storage_move_here),
+                            onClick = { moveTarget = volumes.firstOrNull { it.id == selectedId } },
+                            trailingContent = {
                                 Text(
-                                    text = stringResource(Res.string.downloads_storage_count, counts[volume.id] ?: 0),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = stringResource(Res.string.downloads_storage_free, formatStorageBytes(volume.freeBytes)),
+                                    text = stringResource(Res.string.downloads_storage_move_here_description, outsideSelected),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                            }
-                        },
-                    )
-                }
-                if (outsideSelected > 0) {
-                    NuvioBottomSheetDivider()
-                    NuvioBottomSheetActionRow(
-                        icon = Icons.Rounded.Download,
-                        title = stringResource(Res.string.downloads_storage_move_here),
-                        onClick = { moveTarget = volumes.firstOrNull { it.id == selectedId } },
-                        trailingContent = {
-                            Text(
-                                text = stringResource(Res.string.downloads_storage_move_here_description, outsideSelected),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -171,15 +217,15 @@ fun DownloadStorageSheet(onDismiss: () -> Unit) {
             onConfirm = {
                 moveTarget = null
                 startStorageMove(target)
-                dismiss()
+                onDismiss()
             },
             onDismiss = { moveTarget = null },
         )
     }
 }
 
-private fun startStorageMove(target: DownloadStorageVolume) {
-    DownloadsRepository.startMoveToStorage(target.id) { result ->
+internal fun startStorageMove(target: DownloadStorageVolume, ids: Set<String>? = null) {
+    DownloadsRepository.startMoveToStorage(target.id, ids = ids, onResult = { result ->
         val message = when (result) {
             is StorageMoveResult.Done -> when {
                 result.moved == 0 && result.failed == 0 -> null
@@ -199,7 +245,7 @@ private fun startStorageMove(target: DownloadStorageVolume) {
             StorageMoveResult.Busy -> getStringBlocking { getString(Res.string.downloads_storage_busy) }
         }
         message?.let(NuvioToastController::show)
-    }
+    })
 }
 
 private fun getStringBlocking(block: suspend () -> String): String =

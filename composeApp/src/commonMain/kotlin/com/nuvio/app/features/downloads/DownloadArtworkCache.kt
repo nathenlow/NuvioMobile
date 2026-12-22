@@ -58,7 +58,7 @@ internal object DownloadArtwork {
     }
 
     fun localUri(localVideoUri: String?, kind: ArtworkKind): String? {
-        if (localVideoUri == null || !localVideoUri.startsWith("file:")) return null
+        if (localVideoUri == null || !localVideoUri.hasSideFiles()) return null
         return DownloadArtworkStorage(localVideoUri).localFileUri(kind.fileName)
     }
 }

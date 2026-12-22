@@ -220,6 +220,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         transfer?.let { DownloadsLiveStatusPlatform.removeNotification(it.item.id) }
         pump()
         cleanupScope.launch {
+            runCatching { DownloadsDrive.deletePartial(context, fileName) }
             lock(fileName).withLock {
                 if (store.get(fileName) == null) {
                     // The files may be on any storage the downloads were kept on.
@@ -258,7 +259,26 @@ internal class AndroidDownloadScheduler(val context: Context) {
         if (!isActive(transfer)) return@withLock false
         // A download continues where it started, even if the chosen storage changed since.
         val directory = AndroidDownloadStorage.directoryFor(context, fileName)
-        val destination = File(directory, fileName)
+        val driveId = transfer.item.driveId
+        val drive = driveId?.let { DownloadsDrive.root(context, it) }
+        if (driveId != null && drive == null) {
+            waitForDrive(transfer)
+            return@withLock false
+        }
+        if (drive != null) DriveFiles.bind(context)
+        val volume = drive?.directory ?: directory.apply { mkdirs() }
+        // A drive that does not report its size cannot be checked.
+        fun room(): Long = if (volume.totalSpace <= 0L) Long.MAX_VALUE else volume.usableSpace - FULL_MARGIN_BYTES
+        if (room() <= 0L) {
+            waitForSpace(transfer)
+            return@withLock false
+        }
+        // For a drive download this only stands in for the video, so subtitles and pictures have a place.
+        val destination = if (drive != null) {
+            File(DownloadsDrive.shadowDirectory(context, drive.uuid).apply { mkdirs() }, fileName)
+        } else {
+            File(directory, fileName)
+        }
         val client = if (network != null) {
             downloadHttpClient.newBuilder()
                 .socketFactory(network.socketFactory)
@@ -272,8 +292,12 @@ internal class AndroidDownloadScheduler(val context: Context) {
             currentCoroutineContext().ensureActive()
             if (!isActive(transfer)) return@withLock false
             var lastProgressAt = 0L
+            val target = drive?.let { DriveDownloadTarget(context, it, fileName) }
+            val alreadyWritten = target?.partialLength() ?: File(directory, "$fileName.part").length()
             val onHeaders = { total: Long?, validator: String? ->
                 updateActive(transfer) { it.copy(validator = validator, item = it.item.copy(totalBytes = total)) }
+                // Stop before filling the storage with a video that cannot fit in it.
+                if (total != null && total - alreadyWritten > room()) throw DownloadNoSpaceException()
                 Unit
             }
             val onTransferProgress = { bytes: Long, total: Long? ->
@@ -287,12 +311,13 @@ internal class AndroidDownloadScheduler(val context: Context) {
             }
             val torrentSource = transfer.item.torrentSource
             val partial = when {
-                destination.isFile -> destination
+                target?.isComplete == true || (target == null && destination.isFile) -> destination
                 torrentSource != null -> transferTorrentDownload(
                     context = context,
                     item = transfer.item,
                     source = torrentSource,
                     directory = directory,
+                    target = target,
                     onHeaders = onHeaders,
                     onProgress = onTransferProgress,
                 )
@@ -301,11 +326,35 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     directory = directory,
                     validator = transfer.validator,
                     client = client,
+                    target = target,
                     onHeaders = onHeaders,
                     onProgress = onTransferProgress,
                 )
             }
             currentCoroutineContext().ensureActive()
+            if (drive != null && target != null) {
+                val bytes = target.finish()
+                val finished = transfer.item.copy(
+                    status = DownloadStatus.Completed,
+                    downloadedBytes = bytes,
+                    totalBytes = bytes,
+                    errorMessage = null,
+                    updatedAtEpochMs = System.currentTimeMillis(),
+                )
+                // Too small to be a video: it is not listed, and the app fails it.
+                if (bytes >= MIN_VIDEO_BYTES) DownloadsDrive.publishCompleted(context, drive, finished)
+                updateActive(transfer) { current ->
+                    current.copy(item = current.item.copy(
+                        status = DownloadStatus.Completed,
+                        localFileUri = DownloadsDrive.videoUri(context, drive.uuid, fileName).toString(),
+                        downloadedBytes = bytes,
+                        totalBytes = bytes,
+                        errorMessage = null,
+                    ))
+                }
+                DownloadsDrive.refresh()
+                return@withLock false
+            }
             updateActive(transfer) { current ->
                 if (partial != destination && !partial.renameTo(destination)) {
                     throw IOException("Could not finalize the downloaded file")
@@ -325,12 +374,40 @@ internal class AndroidDownloadScheduler(val context: Context) {
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             if (!isActive(transfer)) return@withLock false
+            if (driveId != null && DownloadsDrive.root(context, driveId) == null) {
+                waitForDrive(transfer)
+                return@withLock false
+            }
+            if (error is DownloadNoSpaceException || error.message?.contains("ENOSPC") == true || room() <= 0L) {
+                waitForSpace(transfer)
+                return@withLock false
+            }
             val retry = shouldRetryAndroidDownload(error, transfer.retryCount)
             if (retry) updateActive(transfer) { it.copy(retryCount = it.retryCount + 1) }
             else fail(transfer, error)
             retry
         } finally {
             if (network != null) withContext(NonCancellable + Dispatchers.IO) { client.connectionPool.evictAll() }
+        }
+    }
+
+    /** The drive is not there: the download stops, and starts again when the drive is back. */
+    private fun waitForDrive(transfer: AndroidDownloadTransfer) {
+        updateActive(transfer) {
+            it.copy(
+                queued = false,
+                item = it.item.copy(status = DownloadStatus.Paused, errorMessage = null, waitingForDrive = true),
+            )
+        }
+    }
+
+    /** The storage is full: the download stops, and starts again when there is room. */
+    private fun waitForSpace(transfer: AndroidDownloadTransfer) {
+        updateActive(transfer) {
+            it.copy(
+                queued = false,
+                item = it.item.copy(status = DownloadStatus.Paused, errorMessage = null, waitingForSpace = true),
+            )
         }
     }
 
@@ -367,6 +444,11 @@ internal class AndroidDownloadScheduler(val context: Context) {
         const val JOB_NAMESPACE = "nuvio-downloads"
     }
 }
+
+/** Kept free so that a full storage does not break the app itself. */
+private const val FULL_MARGIN_BYTES = 64L * 1024L * 1024L
+
+private class DownloadNoSpaceException : IOException("Not enough space")
 
 internal fun shouldRetryAndroidDownload(error: Exception, retries: Int): Boolean =
     retries < 4 && when (error) {

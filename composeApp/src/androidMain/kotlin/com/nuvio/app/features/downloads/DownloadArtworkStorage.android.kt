@@ -2,10 +2,9 @@ package com.nuvio.app.features.downloads
 
 import android.util.AtomicFile
 import java.io.File
-import java.net.URI
 
 internal actual class DownloadArtworkStorage actual constructor(localVideoUri: String) {
-    private val directory = File(File(URI(localVideoUri)).path + ".artwork")
+    private val directory = File(DownloadsDrive.sidecarBase(localVideoUri).path + ".artwork")
 
     actual fun write(fileName: String, bytes: ByteArray) {
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create artwork directory" }

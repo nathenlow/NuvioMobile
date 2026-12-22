@@ -251,6 +251,26 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
         update(videoId) { it.copy(selected = stream, manual = true, status = BulkFetchStatus.Ready) }
     }
 
+    /** Picks the smallest stream the profile allows for each of [videoIds]. Returns how many changed. */
+    fun chooseSmaller(videoIds: Collection<String>): Int {
+        var changed = 0
+        val title = _title.value
+        _episodes.value.filter { it.ref.videoId in videoIds }.forEach { state ->
+            val candidates = DownloadProfilesRepository.active().applyExclusions(
+                state.groups.flatMap { it.downloadableStreams() },
+                DownloadsRepository.preferredResolution.value,
+                title,
+            )
+            val smallest = candidates.filter { (it.behaviorHints.videoSize ?: 0L) > 0L }
+                .minByOrNull { it.behaviorHints.videoSize!! } ?: return@forEach
+            val current = state.selected?.behaviorHints?.videoSize
+            if (current != null && smallest.behaviorHints.videoSize!! >= current) return@forEach
+            select(state.ref.videoId, smallest)
+            changed++
+        }
+        return changed
+    }
+
     fun setIncluded(videoId: String, included: Boolean) {
         update(videoId) { state ->
             if (state.selected == null) state else state.copy(included = included)
@@ -267,7 +287,7 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
      * Queues a download for each of [videoIds] that has a stream picked. Returns how many were queued.
      * Debrid links are resolved first, as the stream screen does for a single download.
      */
-    suspend fun download(videoIds: Collection<String>): Int {
+    suspend fun download(videoIds: Collection<String>, targets: Map<String, String> = emptyMap()): Int {
         val title = titleLookup.await()
         var queued = 0
         // Queue in episode order (specials last) so downloads start from the first episode.
@@ -319,6 +339,7 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
                 episodeTitle = state.ref.title,
                 episodeThumbnail = state.ref.thumbnail,
                 stream = playable,
+                targetVolumeId = targets[state.ref.videoId],
             )
             if (result == DownloadEnqueueResult.Started || result == DownloadEnqueueResult.Replaced) {
                 queued++

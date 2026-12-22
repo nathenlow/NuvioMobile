@@ -84,6 +84,9 @@ fun BulkDownloadScreen(
     var switchFor by remember { mutableStateOf<String?>(null) }
     var queuing by remember { mutableStateOf(false) }
     var confirmCancelSeries by remember { mutableStateOf(false) }
+    /** The videos waiting for the user to decide what to do about space. */
+    var spaceFor by remember { mutableStateOf<Set<String>?>(null) }
+    val noSmallerMessage = stringResource(Res.string.downloads_space_no_smaller)
     val title by session.title.collectAsStateWithLifecycle()
     val usesOriginalAudio = remember {
         DownloadProfilesRepository.active().usesOriginalAudio()
@@ -100,12 +103,29 @@ fun BulkDownloadScreen(
     }
     val retryable = episodes.count { it.needsRetry }
 
-    fun queue(videoIds: Collection<String>) {
+    val headings = episodes.associate { it.ref.videoId to request.headingOf(it.ref) }
+
+    fun spaceRequests(videoIds: Collection<String>): List<SpaceRequest> = episodes
+        .filter { it.ref.videoId in videoIds && it.selected != null }
+        // Watching order, specials last.
+        .sortedWith(
+            compareBy<BulkEpisodeState>(
+                { if (it.ref.seasonNumber == 0) Int.MAX_VALUE else it.ref.seasonNumber },
+                { it.ref.episodeNumber },
+            ),
+        )
+        .map { SpaceRequest(it.ref.videoId, headings[it.ref.videoId].orEmpty(), it.selected?.behaviorHints?.videoSize) }
+
+    fun queue(videoIds: Collection<String>, targets: Map<String, String>? = null) {
         if (queuing || videoIds.isEmpty()) return
+        if (targets == null && needsSpacePrompt(spaceRequests(videoIds))) {
+            spaceFor = videoIds.toSet()
+            return
+        }
         scope.launch {
             queuing = true
             val queued = try {
-                session.download(videoIds)
+                session.download(videoIds, targets.orEmpty())
             } finally {
                 queuing = false
             }
@@ -260,6 +280,20 @@ fun BulkDownloadScreen(
                 onCancelSearch = { session.cancelSearch(state.ref.videoId) },
             )
         }
+    }
+
+    spaceFor?.let { videoIds ->
+        NotEnoughSpaceSheet(
+            requests = spaceRequests(videoIds),
+            onQueue = { targets ->
+                spaceFor = null
+                queue(targets.keys, targets)
+            },
+            onDismiss = { spaceFor = null },
+            onChooseSmaller = {
+                if (session.chooseSmaller(videoIds) == 0) NuvioToastController.show(noSmallerMessage)
+            },
+        )
     }
 
     if (confirmCancelSeries) {
