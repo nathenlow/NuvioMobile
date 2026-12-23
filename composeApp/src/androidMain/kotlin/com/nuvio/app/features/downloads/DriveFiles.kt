@@ -35,14 +35,22 @@ import androidx.annotation.RequiresApi
  */
 
 private const val OPEN = IBinder.FIRST_CALL_TRANSACTION
+private const val SPACE = IBinder.FIRST_CALL_TRANSACTION + 1
 
 /** Runs in its own process, declared with android:process in the manifest. */
 @RequiresApi(26)
 class DriveFileService : Service() {
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code != OPEN || reply == null) return super.onTransact(code, data, reply, flags)
+            if ((code != OPEN && code != SPACE) || reply == null) return super.onTransact(code, data, reply, flags)
             try {
+                if (code == SPACE) {
+                    val (free, total) = space(Uri.parse(data.readString()))
+                    reply.writeNoException()
+                    reply.writeLong(free)
+                    reply.writeLong(total)
+                    return true
+                }
                 val descriptor = open(Uri.parse(data.readString()), data.readString()!!)
                 reply.writeNoException()
                 descriptor.writeToParcel(reply, Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
@@ -54,6 +62,12 @@ class DriveFileService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
+
+    private fun space(uri: Uri): Pair<Long, Long> =
+        checkNotNull(contentResolver.openFileDescriptor(uri, "r")) { "Cannot open the file" }.use {
+            val stats = Os.fstatvfs(it.fileDescriptor)
+            stats.f_bavail * stats.f_frsize to stats.f_blocks * stats.f_frsize
+        }
 
     private fun open(uri: Uri, mode: String): ParcelFileDescriptor {
         val real = checkNotNull(contentResolver.openFileDescriptor(uri, mode)) { "Cannot open the file" }
@@ -140,6 +154,22 @@ internal object DriveFiles {
         }
         return service?.takeIf { it.isBinderAlive } ?: throw IOException("The drive helper is not running")
     }
+
+    /** Free and total bytes of the drive holding [uri], or null when it cannot be asked. */
+    fun space(uri: Uri): Pair<Long, Long>? = runCatching {
+        val remote = await()
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeString(uri.toString())
+            remote.transact(SPACE, data, reply, 0)
+            reply.readException()
+            reply.readLong() to reply.readLong()
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }.getOrNull()
 
     fun open(uri: Uri, mode: String): ParcelFileDescriptor {
         val remote = await()

@@ -93,6 +93,12 @@ internal expect object DownloadsPlatformDownloader {
      */
     suspend fun moveToVolume(item: DownloadItem, volumeId: String, onBytes: (Long) -> Unit): DownloadItem
 
+    /** A move between storages began: keep it going with the app out of sight and show its progress. */
+    fun onStorageMoveStarted()
+
+    /** A move ended; [message] says how, for a notification. */
+    fun onStorageMoveFinished(message: String)
+
     /** Names of everything in the downloads folder: videos, partial files and their side folders. */
     fun listDownloadEntries(): List<String>
 }

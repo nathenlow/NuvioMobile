@@ -121,7 +121,9 @@ object DownloadsRepository {
         val waiting = _uiState.value.items.filter { it.waitingForSpace && it.status == DownloadStatus.Paused }
         if (waiting.isEmpty()) return
         val volumes = DownloadsPlatformDownloader.storageVolumes()
-        val budget = volumes.associate { it.id to it.freeBytes - DOWNLOAD_SPACE_MARGIN_BYTES }.toMutableMap()
+        val budget = volumes.associate {
+            it.id to if (it.sizeKnown) it.freeBytes - DOWNLOAD_SPACE_MARGIN_BYTES else Long.MAX_VALUE
+        }.toMutableMap()
         waiting.forEach { item ->
             val volumeId = DownloadsPlatformDownloader.storageVolumeIdOf(item) ?: "internal"
             val room = budget[volumeId] ?: return@forEach
@@ -623,12 +625,22 @@ object DownloadsRepository {
         storageJob = storageScope.launch { onResult(moveToStorage(volumeId, ids)) }
     }
 
+    /** The move carries on; its progress shows in the list and the notification. */
+    fun hideStorageMove() {
+        _storageMigration.update { it.copy(hidden = true) }
+    }
+
+    fun showStorageMove() {
+        _storageMigration.update { it.copy(hidden = false) }
+    }
+
     fun cancelStorageMove() {
         storageJob?.cancel()
     }
 
     private suspend fun moveToStorage(volumeId: String, ids: Set<String>?): StorageMoveResult {
         ensureLoaded()
+        DownloadsDrive.updateSpace()
         val target = DownloadsPlatformDownloader.storageVolumes().firstOrNull { it.id == volumeId }
             ?: return StorageMoveResult.NotConnected
         // Moving everything moves unfinished files too, so nothing may be writing them.
@@ -645,11 +657,12 @@ object DownloadsRepository {
         }
         if (toMove.isEmpty()) return StorageMoveResult.Done(moved = 0, failed = 0)
         val totalBytes = toMove.sumOf { it.totalBytes ?: it.downloadedBytes }
-        if (target.freeBytes < totalBytes + STORAGE_SAFETY_MARGIN_BYTES) {
+        if (target.sizeKnown && target.freeBytes < totalBytes + STORAGE_SAFETY_MARGIN_BYTES) {
             return StorageMoveResult.NotEnoughSpace(neededBytes = totalBytes, freeBytes = target.freeBytes)
         }
 
         _storageMigration.value = StorageMigrationState(running = true, totalBytes = totalBytes, totalItems = toMove.size)
+        DownloadsPlatformDownloader.onStorageMoveStarted()
         var moved = 0
         var failed = 0
         try {
@@ -1402,6 +1415,8 @@ data class StorageMigrationState(
     val doneItems: Int = 0,
     val totalItems: Int = 0,
     val currentTitle: String? = null,
+    /** The progress dialog was put away. */
+    val hidden: Boolean = false,
 )
 
 sealed interface StorageMoveResult {

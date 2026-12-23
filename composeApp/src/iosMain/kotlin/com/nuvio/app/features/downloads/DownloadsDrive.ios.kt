@@ -180,6 +180,18 @@ internal actual object DownloadsDrive {
         )
     }
 
+    actual fun updateSpace() {
+        _state.update { current ->
+            current.copy(
+                drives = current.drives.map { drive ->
+                    val root = roots.firstOrNull { driveVolumeId(it.uuid) == drive.id } ?: return@map drive
+                    val (free, total) = fileSystemSpace(root.path)
+                    drive.copy(freeBytes = free, totalBytes = total)
+                },
+            )
+        }
+    }
+
     private fun scan(root: IosDriveRoot, names: Set<String>): List<DownloadItem> =
         names.filter { it.endsWith(RECORD_SUFFIX) && !it.startsWith(".") }.mapNotNull { recordName ->
             val fileName = recordName.removeSuffix(RECORD_SUFFIX)

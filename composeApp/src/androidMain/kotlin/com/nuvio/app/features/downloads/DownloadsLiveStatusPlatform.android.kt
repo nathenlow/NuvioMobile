@@ -14,6 +14,8 @@ import androidx.core.content.ContextCompat
 import com.nuvio.app.core.deeplink.buildDownloadsDeepLinkUrl
 import com.nuvio.app.features.settings.AppIconPlatform
 import kotlinx.coroutines.runBlocking
+import nuvio.composeapp.generated.resources.action_cancel
+import nuvio.composeapp.generated.resources.downloads_storage_moving
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
@@ -29,6 +31,8 @@ internal actual object DownloadsLiveStatusPlatform {
     private const val queueNotificationId = 4_410_001
     private const val errorNotificationId = 4_410_002
     private const val maxTitleLength = 30
+    internal const val moveNotificationId = 4_410_003
+    private const val moveFinishedNotificationId = 4_410_004
 
     private var appContext: Context? = null
     private var lastQueueState: String? = null
@@ -161,6 +165,52 @@ internal actual object DownloadsLiveStatusPlatform {
                 actionIntent(context, DownloadsNotificationActionReceiver.actionCancelAll),
             )
             .build()
+
+    internal fun buildMoveNotification(context: Context, state: StorageMigrationState): android.app.Notification {
+        val percent = if (state.totalBytes > 0L) (state.movedBytes * 100 / state.totalBytes).toInt().coerceIn(0, 100) else 0
+        return NotificationCompat.Builder(context, progressChannelId)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(runBlocking { getString(Res.string.downloads_storage_moving) })
+            .setContentText(state.currentTitle.orEmpty())
+            .setSubText("$percent%")
+            .setProgress(100, percent, false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openDownloadsIntent(context))
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                runBlocking { getString(Res.string.action_cancel) },
+                actionIntent(context, DownloadsNotificationActionReceiver.actionCancelMove),
+            )
+            .build()
+    }
+
+    internal fun notifyMove(state: StorageMigrationState) {
+        val context = appContext ?: return
+        if (!canPostNotifications(context)) return
+        NotificationManagerCompat.from(context).notify(moveNotificationId, buildMoveNotification(context, state))
+    }
+
+    internal fun cancelMoveNotification() {
+        appContext?.let { NotificationManagerCompat.from(it).cancel(moveNotificationId) }
+    }
+
+    internal fun notifyMoveFinished(message: String) {
+        val context = appContext ?: return
+        val manager = NotificationManagerCompat.from(context)
+        manager.cancel(moveNotificationId)
+        if (!canPostNotifications(context)) return
+        manager.notify(
+            moveFinishedNotificationId,
+            NotificationCompat.Builder(context, progressChannelId)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(message)
+                .setAutoCancel(true)
+                .setContentIntent(openDownloadsIntent(context))
+                .build(),
+        )
+    }
 
     /** A failure the user should see, kept apart from the progress so it is not overwritten by it. */
     private fun reportFailures(context: Context, manager: NotificationManagerCompat, items: List<DownloadItem>, live: DownloadItem?) {

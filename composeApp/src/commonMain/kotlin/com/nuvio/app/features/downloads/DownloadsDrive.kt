@@ -27,6 +27,9 @@ internal expect object DownloadsDrive {
     val detectsDrives: Boolean
     val state: StateFlow<DriveState>
     fun refresh()
+
+    /** Reads the room on each connected drive again; it changes with everything written or deleted. */
+    fun updateSpace()
     /** Stops offering the connected drive that has no allowed folder. */
     fun dismissUnapproved()
 }

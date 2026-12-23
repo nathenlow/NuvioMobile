@@ -44,6 +44,8 @@ internal actual object DownloadsDrive {
     private var appContext: Context? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var scanJob: Job? = null
+    // Free and total bytes by drive, as last measured.
+    private val spaces = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
     private val _state = MutableStateFlow(DriveState())
 
     actual val detectsDrives: Boolean = true
@@ -114,8 +116,8 @@ internal actual object DownloadsDrive {
                 id = driveVolumeId(it.uuid),
                 label = it.label,
                 removable = true,
-                freeBytes = it.directory.usableSpace,
-                totalBytes = it.directory.totalSpace,
+                freeBytes = spaces[it.uuid]?.first ?: 0L,
+                totalBytes = spaces[it.uuid]?.second ?: 0L,
             )
         }
         val allowed = roots.mapTo(hashSetOf()) { it.uuid }
@@ -130,6 +132,10 @@ internal actual object DownloadsDrive {
         synchronized(this) {
             scanJob?.cancel()
             scanJob = scope.launch {
+                // The folder's path says nothing about a USB drive the app may not read directly (it
+                // answers 0), so the space is read from an open file on the drive.
+                applySpace(context, roots)
+                ensureActive()
                 val items = roots.flatMap { root ->
                     runCatching { scan(context, root) { ensureActive() } }.getOrDefault(emptyList())
                 }
@@ -138,6 +144,30 @@ internal actual object DownloadsDrive {
             }
         }
     }
+
+    /** Call off the main thread: it waits for the helper process. */
+    actual fun updateSpace() {
+        val context = appContext ?: return
+        applySpace(context, roots(context))
+    }
+
+    private fun applySpace(context: Context, roots: List<DriveRoot>) {
+        roots.forEach { root -> measure(context, root)?.let { spaces[root.uuid] = it } }
+        _state.update { current ->
+            current.copy(
+                drives = current.drives.map { drive ->
+                    val space = spaces[driveUuid(drive.id)] ?: return@map drive
+                    drive.copy(freeBytes = space.first, totalBytes = space.second)
+                },
+            )
+        }
+    }
+
+    private fun measure(context: Context, root: DriveRoot): Pair<Long, Long>? = runCatching {
+        val folder = DriveFolder(context, root.tree)
+        DriveFiles.space(folder.root)
+            ?: folder.list(folder.root).firstOrNull { !it.isDirectory }?.let { DriveFiles.space(it.uri) }
+    }.getOrNull()
 
     /** Where the folder picker opens: the connected drive that has no allowed folder yet. */
     fun pickerStart(context: Context): Uri? {
@@ -270,6 +300,7 @@ internal actual object DownloadsDrive {
         _state.update { current ->
             current.copy(items = current.items.filterNot { it.driveId == driveId && it.fileName == fileName })
         }
+        scope.launch { updateSpace() }
         return deleted
     }
 

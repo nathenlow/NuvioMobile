@@ -35,10 +35,15 @@ class DownloadsNotificationActionReceiver : BroadcastReceiver() {
                     .forEach { DownloadsRepository.resumeDownload(it.id) }
             }
             actionCancelAll -> DownloadsRepository.cancelUnfinishedDownloads()
+            actionCancelMove -> {
+                DownloadsRepository.cancelStorageMove()
+                DownloadsLiveStatusPlatform.cancelMoveNotification()
+            }
         }
     }
 
     companion object {
+        const val actionCancelMove = "com.nuvio.app.downloads.action.CANCEL_MOVE"
         const val actionPauseAll = "com.nuvio.app.downloads.action.PAUSE_ALL"
         const val actionResumeAll = "com.nuvio.app.downloads.action.RESUME_ALL"
         const val actionCancelAll = "com.nuvio.app.downloads.action.CANCEL_ALL"

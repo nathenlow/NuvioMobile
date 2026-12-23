@@ -135,11 +135,13 @@ fun DownloadStorageSheet(onDismiss: () -> Unit) {
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    Text(
-                                        text = stringResource(Res.string.downloads_storage_free, formatStorageBytes(volume.freeBytes)),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    if (volume.sizeKnown) {
+                                        Text(
+                                            text = stringResource(Res.string.downloads_storage_free, formatStorageBytes(volume.freeBytes)),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             },
                         )
@@ -245,6 +247,7 @@ internal fun startStorageMove(target: DownloadStorageVolume, ids: Set<String>? =
             StorageMoveResult.Busy -> getStringBlocking { getString(Res.string.downloads_storage_busy) }
         }
         message?.let(NuvioToastController::show)
+        if (result is StorageMoveResult.Done) message?.let(DownloadsPlatformDownloader::onStorageMoveFinished)
     })
 }
 
@@ -260,9 +263,9 @@ private fun formatBytesPlain(bytes: Long): String {
 @Composable
 fun DownloadStorageMigrationDialog() {
     val state by DownloadsRepository.storageMigration.collectAsStateWithLifecycle()
-    if (!state.running) return
+    if (!state.running || state.hidden) return
     DialogSurface(
-        onDismissRequest = {},
+        onDismissRequest = DownloadsRepository::hideStorageMove,
         title = stringResource(Res.string.downloads_storage_moving),
     ) {
         Text(
@@ -291,6 +294,10 @@ fun DownloadStorageMigrationDialog() {
             DialogButton(
                 text = stringResource(Res.string.action_cancel),
                 onClick = DownloadsRepository::cancelStorageMove,
+            )
+            DialogButton(
+                text = stringResource(Res.string.downloads_storage_move_hide),
+                onClick = DownloadsRepository::hideStorageMove,
             )
         }
     }

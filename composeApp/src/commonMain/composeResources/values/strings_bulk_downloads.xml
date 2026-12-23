@@ -83,6 +83,9 @@
     <string name="downloads_storage_keep">Keep them where they are</string>
     <string name="downloads_storage_move_here">Move downloads here</string>
     <string name="downloads_storage_move_here_description">%1$d downloads are on other storage</string>
+    <string name="downloads_storage_move_paused">Transfer paused. Open Nuvio to continue.</string>
+    <string name="downloads_storage_move_stopped">Transfer stopped. What was not moved is where it was.</string>
+    <string name="downloads_storage_move_hide">Hide</string>
     <string name="downloads_storage_moving">Moving downloads</string>
     <string name="downloads_storage_moving_progress">%1$d of %2$d • %3$s of %4$s</string>
     <string name="downloads_storage_moved">Moved %1$d downloads</string>

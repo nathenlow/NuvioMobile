@@ -24,3 +24,6 @@ internal fun countThatFit(sizes: List<Long>, free: Long): Int {
     }
     return count
 }
+
+/** False when the storage does not say how much room it has, which is not the same as having none. */
+internal val DownloadStorageVolume.sizeKnown: Boolean get() = totalBytes > 0L || freeBytes > 0L

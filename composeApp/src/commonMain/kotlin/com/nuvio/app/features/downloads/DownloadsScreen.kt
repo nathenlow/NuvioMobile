@@ -1,5 +1,8 @@
 package com.nuvio.app.features.downloads
 
+import nuvio.composeapp.generated.resources.downloads_storage_moving
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -173,6 +176,8 @@ fun DownloadsScreen(
         selectedShowId = null
     }
 
+    val storageMove by DownloadsRepository.storageMigration.collectAsStateWithLifecycle()
+
     NuvioScreen(listState = listState) {
         stickyHeader {
             NuvioScreenHeader(
@@ -203,6 +208,10 @@ fun DownloadsScreen(
                     }
                 },
             )
+        }
+
+        if (storageMove.running && storageMove.hidden) {
+            item(key = "storage_move") { StorageMoveNotice(storageMove) }
         }
 
         val showId = selectedShowId
@@ -313,6 +322,27 @@ fun DownloadsScreen(
                 deleteItemId = null
             },
             onDismiss = { deleteItemId = null },
+        )
+    }
+}
+
+/** Stands in for the progress dialog once it is hidden; a tap brings it back. */
+@Composable
+private fun StorageMoveNotice(state: StorageMigrationState) {
+    Column(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = DownloadsRepository::showStorageMove),
+        verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s6),
+    ) {
+        Text(
+            text = stringResource(Res.string.downloads_storage_moving),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        LinearProgressIndicator(
+            progress = {
+                if (state.totalBytes > 0L) (state.movedBytes.toFloat() / state.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+            },
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

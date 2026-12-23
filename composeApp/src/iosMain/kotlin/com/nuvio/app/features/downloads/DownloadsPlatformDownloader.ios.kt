@@ -1,5 +1,11 @@
 package com.nuvio.app.features.downloads
 
+import nuvio.composeapp.generated.resources.downloads_storage_move_stopped
+import nuvio.composeapp.generated.resources.downloads_storage_move_paused
+import nuvio.composeapp.generated.resources.downloads_storage_moving
+import kotlinx.coroutines.delay
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSURLVolumeAvailableCapacityForImportantUsageKey
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.convert
@@ -194,7 +200,7 @@ internal actual object DownloadsPlatformDownloader {
             id = "internal",
             label = "",
             removable = false,
-            freeBytes = fileSystemSpace(downloadsDirectoryPath()).first,
+            freeBytes = deviceFreeBytes(downloadsDirectoryPath()),
             totalBytes = 0L,
         )
         return listOf(device) + DownloadsDrive.state.value.drives
@@ -214,11 +220,41 @@ internal actual object DownloadsPlatformDownloader {
         return isDrivePath(path) && DownloadsDrive.rootOf(path) == null
     }
 
+    actual fun onStorageMoveStarted() {
+        CoroutineScope(Dispatchers.Main).launch {
+            val title = getString(Res.string.downloads_storage_moving)
+            val paused = getString(Res.string.downloads_storage_move_paused)
+            val stopped = getString(Res.string.downloads_storage_move_stopped)
+            postMove("NuvioStorageMoveStarted", mapOf("title" to title, "paused" to paused, "stopped" to stopped))
+            while (true) {
+                val state = DownloadsRepository.storageMigration.value
+                if (!state.running) break
+                val fraction = if (state.totalBytes > 0L) state.movedBytes.toDouble() / state.totalBytes else 0.0
+                postMove("NuvioStorageMoveProgress", mapOf("fraction" to fraction, "detail" to state.currentTitle.orEmpty()))
+                delay(1_000)
+            }
+            postMove("NuvioStorageMoveEnded", emptyMap<String, Any>())
+        }
+    }
+
+    actual fun onStorageMoveFinished(message: String) {
+        postMove("NuvioStorageMoveFinished", mapOf("message" to message))
+    }
+
+    private fun postMove(name: String, values: Map<String, Any>) {
+        NSNotificationCenter.defaultCenter.postNotificationName(name, null, values.toMap<Any?, Any?>())
+    }
+
     actual suspend fun moveToVolume(item: DownloadItem, volumeId: String, onBytes: (Long) -> Unit): DownloadItem =
         withContext(Dispatchers.Default) {
             val job = currentCoroutineContext()
             // Time to finish the copy if the app is left while it runs.
-            val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("nuvio-drive-copy", null)
+            // Ended when its time runs out too, or iOS would close the app.
+            var task = UIBackgroundTaskInvalid
+            task = UIApplication.sharedApplication.beginBackgroundTaskWithName("nuvio-drive-copy") {
+                UIApplication.sharedApplication.endBackgroundTask(task)
+                task = UIBackgroundTaskInvalid
+            }
             try {
                 val source = item.localFileUri?.toLocalPath() ?: return@withContext item
                 if (isDriveVolumeId(volumeId)) {
@@ -239,7 +275,7 @@ internal actual object DownloadsPlatformDownloader {
                     item.copy(driveId = null, localFileUri = NSURL.fileURLWithPath(target).absoluteString)
                 }
             } finally {
-                UIApplication.sharedApplication.endBackgroundTask(task)
+                if (task != UIBackgroundTaskInvalid) UIApplication.sharedApplication.endBackgroundTask(task)
             }
         }
 
@@ -714,3 +750,16 @@ private fun parseContentRangeTotal(headerValue: String?): Long? {
     return totalPart.toLongOrNull()?.takeIf { it > 0L }
 }
 
+
+/** Called when the person stops the transfer from the system's progress display. */
+fun cancelStorageMoveFromSystem() {
+    DownloadsRepository.cancelStorageMove()
+}
+
+/** Room for a file the person asked for, counting what iOS frees up on demand, as Settings does. */
+@OptIn(ExperimentalForeignApi::class)
+internal fun deviceFreeBytes(path: String): Long {
+    val key = NSURLVolumeAvailableCapacityForImportantUsageKey
+    val important = (NSURL.fileURLWithPath(path).resourceValuesForKeys(listOf(key), null)?.get(key) as? Number)?.toLong()
+    return important?.takeIf { it > 0L } ?: fileSystemSpace(path).first
+}

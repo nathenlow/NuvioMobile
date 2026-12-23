@@ -31,6 +31,14 @@ internal actual object DownloadsPlatformDownloader {
         DownloadsDrive.initialize(context)
     }
 
+    actual fun onStorageMoveStarted() {
+        appContext?.let(DownloadsMoveWorker::start)
+    }
+
+    actual fun onStorageMoveFinished(message: String) {
+        DownloadsLiveStatusPlatform.notifyMoveFinished(message)
+    }
+
     @Synchronized
     internal fun scheduler(context: Context): AndroidDownloadScheduler {
         appContext = context.applicationContext
