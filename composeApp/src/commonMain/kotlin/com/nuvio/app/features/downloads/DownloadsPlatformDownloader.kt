@@ -16,6 +16,12 @@ internal data class DownloadPlatformRequest(
 
 internal interface DownloadsTaskHandle {
     fun cancel()
+
+    /**
+     * Lets the transfer carry on without reporting here, for when its download is no longer listed.
+     * True when the platform saves the outcome for the list to pick up, so this handle can be dropped.
+     */
+    fun detach(): Boolean = false
 }
 
 internal object DownloadTorrentStatsStore {

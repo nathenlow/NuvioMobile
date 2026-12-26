@@ -5,6 +5,8 @@ import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.buildP2pMagnetUri
 import com.nuvio.app.features.player.SubtitleRequestExtras
 import com.nuvio.app.features.player.addonSubtitleRequests
+import com.nuvio.app.features.profiles.MAX_PROFILES
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -135,6 +137,8 @@ object DownloadsRepository {
     }
 
     fun onProfileChanged() {
+        // The other profile's downloads carry on, and their outcome waits until that profile is back.
+        activeHandles.entries.removeAll { it.value.detach() }
         loadFromDisk()
     }
 
@@ -774,7 +778,10 @@ object DownloadsRepository {
 
         // Videos on disk that the list does not know: restore them from their record.
         val entries = DownloadsPlatformDownloader.listDownloadEntries()
-        val knownFiles = kept.mapTo(hashSetOf()) { it.fileName }
+        // Every profile keeps its files in this one folder. Read after the folder, so a download started
+        // while this runs is known too.
+        val knownFiles = filesOfOtherProfiles() + kept.map { it.fileName } +
+            _uiState.value.items.filterNot { it.id in missingIds }.map { it.fileName }
         val knownKeys = kept.mapTo(hashSetOf()) { it.logicalContentKey }
         val restored = mutableListOf<DownloadItem>()
         var unmatched = 0
@@ -798,7 +805,6 @@ object DownloadsRepository {
                 continue
             }
             knownKeys += item.logicalContentKey
-            knownFiles += name
             restored += item
         }
 
@@ -813,8 +819,8 @@ object DownloadsRepository {
             }
         }.distinct()
         for (base in leftoverBases) {
-            if (base in knownFiles) continue
-            if (base in entries && base !in knownFiles) continue // an unidentified video: leave its folders
+            // The second is a restored or an unidentified video: leave its folders.
+            if (base in knownFiles || base in entries) continue
             DownloadsPlatformDownloader.removePartialFile(base)
             cleaned++
         }
@@ -834,6 +840,11 @@ object DownloadsRepository {
             unavailableFiles = unavailable.size,
         )
     }
+
+    private fun filesOfOtherProfiles(): Set<String> =
+        (1..MAX_PROFILES).filter { it != ProfileRepository.activeProfileId }
+            .flatMap { DownloadsCodec.decodeItems(DownloadsStorage.loadPayload(it).orEmpty()) }
+            .mapTo(hashSetOf()) { it.fileName }
 
     /** Moves one unfinished download to where another one is, as when it is dragged over it. */
     fun moveDownload(fromId: String, toId: String) {

@@ -338,6 +338,11 @@ private class IosBackgroundTaskHandle(
 ) : DownloadsTaskHandle {
     // Stopping keeps what was received, so the download can carry on later; deleting it clears that.
     override fun cancel() = IosBackgroundDownloads.pause(fileName)
+
+    override fun detach(): Boolean {
+        IosBackgroundDownloads.detach(fileName)
+        return true
+    }
 }
 
 private class IosDownloadsTaskHandle(

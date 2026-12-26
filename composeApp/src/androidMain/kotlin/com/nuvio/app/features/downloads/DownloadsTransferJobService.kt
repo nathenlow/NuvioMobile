@@ -28,8 +28,7 @@ class DownloadsTransferJobService : JobService() {
         val scheduler = DownloadsPlatformDownloader.scheduler(this)
         val fileName = params.extras.getString(AndroidDownloadScheduler.FILE_NAME) ?: return false
         val generation = params.extras.getString(AndroidDownloadScheduler.GENERATION) ?: return false
-        val transfer = scheduler.store.get(fileName)?.takeIf { it.generation == generation } ?: return false
-        if (!scheduler.isActive(transfer)) return false
+        val transfer = scheduler.transferOfJob(params.jobId, fileName, generation) ?: return false
         DownloadsLiveStatusPlatform.initialize(this)
         setNotification(params, DownloadsLiveStatusPlatform.notificationId(transfer.item.id),
             DownloadsLiveStatusPlatform.buildNotification(this, transfer.item), JOB_END_NOTIFICATION_POLICY_REMOVE)
@@ -46,7 +45,7 @@ class DownloadsTransferJobService : JobService() {
                     scheduler.notifyCurrent(current.item.fileName)
                     if (retry) break
                     // Carry on with the next waiting download in this same job, so the queue keeps going with the app closed.
-                    val next = scheduler.claimNext() ?: break
+                    val next = scheduler.claimNext(params.jobId) ?: break
                     setNotification(params, DownloadsLiveStatusPlatform.notificationId(next.item.id),
                         DownloadsLiveStatusPlatform.buildNotification(this@DownloadsTransferJobService, next.item),
                         JOB_END_NOTIFICATION_POLICY_REMOVE)
@@ -67,12 +66,13 @@ class DownloadsTransferJobService : JobService() {
         val fileName = params.extras.getString(AndroidDownloadScheduler.FILE_NAME) ?: return false
         val generation = params.extras.getString(AndroidDownloadScheduler.GENERATION) ?: return false
         runs.remove(generation)?.cancel()
-        val transfer = scheduler.store.get(fileName)?.takeIf { it.generation == generation } ?: return false
+        // Started again later, the job goes on with the download it was on.
+        val transfer = scheduler.transferOfJob(params.jobId, fileName, generation) ?: return false
         if (params.stopReason == JobParameters.STOP_REASON_USER) {
-            scheduler.pause(fileName)
+            scheduler.pause(transfer.item.fileName)
             return false
         }
-        return scheduler.isActive(transfer)
+        return true
     }
 
     override fun onDestroy() {

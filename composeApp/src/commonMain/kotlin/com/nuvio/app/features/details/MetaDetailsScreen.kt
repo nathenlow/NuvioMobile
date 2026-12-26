@@ -241,6 +241,8 @@ fun MetaDetailsScreen(
     val uiState by MetaDetailsRepository.uiState.collectAsStateWithLifecycle()
     val displayedMeta = uiState.meta?.takeIf { it.type == type && it.id == id }
         ?: MetaDetailsRepository.peek(type, id)
+    // Details saved with downloads: loaded again on opening the page or coming online, not in a loop.
+    val showsSavedCopy = uiState.isSavedCopy && displayedMeta != null && displayedMeta === uiState.meta
     val metaScreenSettingsUiState by remember {
         MetaScreenSettingsRepository.ensureLoaded()
         MetaScreenSettingsRepository.uiState
@@ -284,7 +286,7 @@ fun MetaDetailsScreen(
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
     // Keep the details saved with downloads of this title current whenever the page loads online.
     LaunchedEffect(displayedMeta) {
-        displayedMeta?.let(DownloadsRepository::refreshSavedMetadata)
+        displayedMeta?.takeUnless { showsSavedCopy }?.let(DownloadsRepository::refreshSavedMetadata)
     }
     var autoLoadAttempted by remember(type, id) { mutableStateOf(false) }
     var observedOfflineState by remember(type, id) { mutableStateOf(false) }
@@ -471,7 +473,7 @@ fun MetaDetailsScreen(
     }
 
     LaunchedEffect(type, id, displayedMeta, uiState.isLoading, autoLoadAttempted) {
-        if (!autoLoadAttempted && displayedMeta == null && !uiState.isLoading) {
+        if (!autoLoadAttempted && (displayedMeta == null || showsSavedCopy) && !uiState.isLoading) {
             autoLoadAttempted = true
             MetaDetailsRepository.load(type, id)
         }
@@ -489,7 +491,7 @@ fun MetaDetailsScreen(
         tmdbSettingsUiState.language,
         mdbListSettings,
     ) {
-        if (displayedMeta != null && !uiState.isLoading) {
+        if (displayedMeta != null && !showsSavedCopy && !uiState.isLoading) {
             MetaDetailsRepository.load(type, id)
         }
     }
@@ -505,7 +507,7 @@ fun MetaDetailsScreen(
             NetworkCondition.Online -> {
                 if (!observedOfflineState) return@LaunchedEffect
                 observedOfflineState = false
-                if (displayedMeta == null && !uiState.isLoading) {
+                if ((displayedMeta == null || showsSavedCopy) && !uiState.isLoading) {
                     MetaDetailsRepository.load(type, id)
                 }
             }

@@ -175,7 +175,7 @@ internal actual fun autoSyncReadLocalFileRange(url: String, start: Long, length:
     val size = minOf(length.toLong(), total - start).toInt()
     val bytes = ByteArray(size)
     bytes.usePinned { pinned ->
-        memcpy(pinned.addressOf(0), data.bytes!!.reinterpret<kotlinx.cinterop.ByteVar>() + start.toInt(), size.toULong())
+        memcpy(pinned.addressOf(0), data.bytes!!.reinterpret<kotlinx.cinterop.ByteVar>() + start, size.toULong())
     }
     return AutoSyncLocalRange(bytes, total)
 }

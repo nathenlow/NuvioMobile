@@ -64,7 +64,7 @@ object MetaDetailsRepository {
         val saved = com.nuvio.app.features.downloads.DownloadsRepository.savedTitleDetails(id) ?: return false
         offlineFallbackKey = requestKey
         activeRequestKey = null
-        _uiState.value = MetaDetailsUiState(meta = saved)
+        _uiState.value = MetaDetailsUiState(meta = saved, isSavedCopy = true)
         return true
     }
 

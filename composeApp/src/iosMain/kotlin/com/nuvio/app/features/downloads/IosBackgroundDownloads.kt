@@ -292,6 +292,12 @@ internal object IosBackgroundDownloads {
                 continue
             }
             val task = createTask(name, item.sourceUrl, item.sourceHeaders)
+            if (task == null) {
+                // Out of the line first, so a link that can never start is not tried again.
+                removePathIfExists(statePath(name, "queued"))
+                fail(name, "")
+                continue
+            }
             task.setTaskDescription(name)
             markActive(name)
             removePathIfExists(statePath(name, "queued"))
@@ -392,15 +398,18 @@ internal object IosBackgroundDownloads {
         UNUserNotificationCenter.currentNotificationCenter().addNotificationRequest(request, withCompletionHandler = null)
     }
 
-    private fun createTask(fileName: String, sourceUrl: String, sourceHeaders: Map<String, String>): NSURLSessionDownloadTask {
+    /** The transfer for a download, or null when its link is not a valid address. */
+    private fun createTask(fileName: String, sourceUrl: String, sourceHeaders: Map<String, String>): NSURLSessionDownloadTask? {
         val resumeData = NSData.dataWithContentsOfFile(statePath(fileName, "resume"))
         if (resumeData != null) {
             // Resume data is used once; if it is stale the next attempt starts over.
             removePathIfExists(statePath(fileName, "resume"))
             return session.downloadTaskWithResumeData(resumeData)
         }
+        // Before iOS 17 a link with a space or a similar character is refused as it is.
+        val url = NSURL.URLWithString(sourceUrl) ?: NSURL.URLWithString(percentEncodeInvalidUrlCharacters(sourceUrl)) ?: return null
         val nativeRequest = NSMutableURLRequest(
-            uRL = NSURL(string = sourceUrl),
+            uRL = url,
             cachePolicy = NSURLRequestReloadIgnoringLocalCacheData,
             timeoutInterval = REQUEST_TIMEOUT_SECONDS,
         )
@@ -426,6 +435,9 @@ internal object IosBackgroundDownloads {
         }
         requestPump()
     }
+
+    /** Stops reporting to the app; the transfer carries on, and its outcome is saved for [restore]. */
+    fun detach(fileName: String) = updateMap(callbacks) { it - fileName }
 
     /** Pauses a download, keeping what was received so it can carry on later. */
     fun pause(fileName: String) {

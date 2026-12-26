@@ -21,6 +21,8 @@ internal data class AndroidDownloadTransfer(
     val queued: Boolean = false,
     /** Position in the waiting line; lower starts first. */
     val queueOrder: Long = 0L,
+    /** The job carrying this download when it is another download's, which went on with this one. */
+    val carrierJobId: Int? = null,
 )
 
 internal class AndroidDownloadStore(private val directory: File) {
@@ -42,13 +44,16 @@ internal class AndroidDownloadStore(private val directory: File) {
                 waitingForDrive = false,
                 waitingForSpace = false,
             ),
-            jobId = previous?.jobId ?: ((state.value.values.maxOfOrNull { it.jobId } ?: 0) + 1),
+            jobId = previous?.jobId?.takeIf { id -> state.value.values.none { it.carrierJobId == id } } ?: nextJobId(),
             generation = UUID.randomUUID().toString(),
             validator = previous?.validator,
         )
         save(transfer)
         transfer
     }
+
+    private fun nextJobId(): Int =
+        (state.value.values.maxOfOrNull { maxOf(it.jobId, it.carrierJobId ?: 0) } ?: 0) + 1
 
     fun update(
         fileName: String,

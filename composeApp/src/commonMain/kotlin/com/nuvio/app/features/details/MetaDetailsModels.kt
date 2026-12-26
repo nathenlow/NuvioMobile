@@ -116,5 +116,7 @@ data class MetaVideo(
 data class MetaDetailsUiState(
     val isLoading: Boolean = false,
     val meta: MetaDetails? = null,
+    /** [meta] is what was saved with downloads, as the real details could not be loaded. */
+    val isSavedCopy: Boolean = false,
     val errorMessage: String? = null,
 )

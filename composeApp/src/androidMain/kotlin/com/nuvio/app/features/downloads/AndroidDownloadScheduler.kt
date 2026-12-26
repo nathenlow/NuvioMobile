@@ -97,7 +97,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 val started = try {
-                    jobScheduler().schedule(buildJob(transfer)) == JobScheduler.RESULT_SUCCESS
+                    jobScheduler.schedule(buildJob(transfer)) == JobScheduler.RESULT_SUCCESS
                 } catch (error: RuntimeException) {
                     if (strict) throw error
                     false
@@ -151,13 +151,18 @@ internal class AndroidDownloadScheduler(val context: Context) {
      * on with. A job that has just finished one download may not be allowed to start another job.
      */
     @Synchronized
-    internal fun claimNext(): AndroidDownloadTransfer? {
+    internal fun claimNext(jobId: Int): AndroidDownloadTransfer? {
         if (runningCount() >= concurrencyLimit()) return null
         val next = store.transfers.value.values
             .filter { it.queued && it.item.status == DownloadStatus.Downloading }
             .minByOrNull { it.queueOrder } ?: return null
-        return store.update(next.item.fileName, next.generation) { it.copy(queued = false) }
+        return store.update(next.item.fileName, next.generation) { it.copy(queued = false, carrierJobId = jobId) }
     }
+
+    /** The unfinished download the job [jobId] was on: its own, or one it went on with. */
+    internal fun transferOfJob(jobId: Int, fileName: String, generation: String): AndroidDownloadTransfer? =
+        store.get(fileName)?.takeIf { it.generation == generation && isActive(it) }
+            ?: store.transfers.value.values.firstOrNull { it.carrierJobId == jobId && isActive(it) }
 
     /** Sets the waiting line to follow [fileNames], then starts whatever now fits. */
     @Synchronized
@@ -185,17 +190,20 @@ internal class AndroidDownloadScheduler(val context: Context) {
             })
             .build()
 
-    @RequiresApi(34)
-    private fun jobScheduler(): JobScheduler =
+    @get:RequiresApi(34)
+    internal val jobScheduler: JobScheduler by lazy {
         context.getSystemService(JobScheduler::class.java).forNamespace(JOB_NAMESPACE)
+    }
 
     fun restore(item: DownloadItem): DownloadItem {
+        // The list knows more about a finished download, such as where it was moved to since.
+        if (item.status == DownloadStatus.Completed) return item
         var transfer = store.get(item.fileName)?.takeIf { it.item.id == item.id }
             ?: return if (item.status == DownloadStatus.Downloading) {
                 item.copy(status = DownloadStatus.Paused, errorMessage = null)
             } else item
         if (transfer.item.status == DownloadStatus.Downloading && !transfer.queued && Build.VERSION.SDK_INT >= 34 &&
-            jobScheduler().getPendingJob(transfer.jobId) == null) {
+            jobScheduler.getPendingJob(transfer.carrierJobId ?: transfer.jobId) == null) {
             pause(item.fileName)
             transfer = store.get(item.fileName) ?: transfer
         }
@@ -206,7 +214,11 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val transfer = store.get(fileName) ?: return
         if (transfer.item.status != DownloadStatus.Downloading) return
         val paused = store.update(fileName, transfer.generation) {
-            it.copy(item = it.item.copy(status = DownloadStatus.Paused, errorMessage = null), queued = false)
+            it.copy(
+                item = it.item.copy(status = DownloadStatus.Paused, errorMessage = null),
+                queued = false,
+                carrierJobId = null,
+            )
         }
         cancelScheduled(transfer)
         paused?.let { DownloadsLiveStatusPlatform.notifyTransfer(it.item) }
@@ -216,7 +228,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
     fun remove(fileName: String) {
         val transfer = store.get(fileName)
         store.remove(fileName)
-        transfer?.let(::cancelScheduled)
+        // The job of a finished download may be carrying another one by now.
+        transfer?.takeIf { it.item.status == DownloadStatus.Downloading }?.let(::cancelScheduled)
         transfer?.let { DownloadsLiveStatusPlatform.removeNotification(it.item.id) }
         pump()
         cleanupScope.launch {
@@ -235,7 +248,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
     }
 
     private fun cancelScheduled(transfer: AndroidDownloadTransfer) {
-        if (Build.VERSION.SDK_INT >= 34) jobScheduler().cancel(transfer.jobId)
+        if (Build.VERSION.SDK_INT >= 34) jobScheduler.cancel(transfer.carrierJobId ?: transfer.jobId)
         else WorkManager.getInstance(context).cancelUniqueWork(workName(transfer))
     }
 
