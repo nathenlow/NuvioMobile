@@ -1121,6 +1121,7 @@ final class MPVPlayerViewController: UIViewController {
         guard mpv != nil else { return }
         let duration = getDouble("duration")
         let position = getDouble("time-pos")
+        // A timestamp in the video, not an amount ahead of the position.
         let cached = getDouble("demuxer-cache-time")
         let speed = getDouble("speed")
         let paused = getFlag("pause")
@@ -1134,7 +1135,7 @@ final class MPVPlayerViewController: UIViewController {
         isPlayerEnded = eofReached
         durationMs = Int64(duration * 1000)
         positionMs = Int64(max(position, 0) * 1000)
-        bufferedMs = Int64(max(position + cached, 0) * 1000)
+        bufferedMs = Int64(max(position, cached, 0) * 1000)
         currentSpeed = Float(speed > 0 ? speed : 1.0)
 
         let shouldPublishNowPlayingState = !isPlayerLoading || isPlayerPlaying || durationMs > 0 || positionMs > 0
