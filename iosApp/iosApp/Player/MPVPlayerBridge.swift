@@ -758,6 +758,8 @@ final class MPVPlayerViewController: UIViewController {
         applyAudioLanguagePreferences(preferredAudioLanguages)
         if let state {
             // Known before the file opens, so that mpv doesn't have to read again from the server.
+            // mpv forgets the choice when the new file has other tracks, so leave only the file's own.
+            removeExternalSubtitleTracks()
             if let audioId = state.audioId { setStringProperty("aid", audioId) }
             setStringProperty("sid", state.subtitleId)
         }
@@ -880,6 +882,9 @@ final class MPVPlayerViewController: UIViewController {
 
     private func finishReload() {
         guard let state = reloadState, !state.isOpen else { return }
+        if activeLoad?.audioUrl == nil, let audioId = state.audioId, Int(audioId) != nil, getString("aid") != audioId {
+            setStringProperty("aid", audioId)
+        }
         if case .external(let source, let title, let language) = state.subtitle {
             let loaded = (0..<getInt("track-list/count")).first {
                 getString("track-list/\($0)/external-filename") == source
@@ -1091,10 +1096,7 @@ final class MPVPlayerViewController: UIViewController {
         }
     }
 
-    func removeExternalSubtitles() {
-        pendingSubtitleUrl = nil
-        guard mpv != nil else { return }
-        noteTrackSwitch()
+    private func removeExternalSubtitleTracks() {
         let count = getInt("track-list/count")
         for i in stride(from: count - 1, through: 0, by: -1) {
             let type = getString("track-list/\(i)/type") ?? ""
@@ -1104,6 +1106,13 @@ final class MPVPlayerViewController: UIViewController {
                 command("sub-remove", args: ["\(id)"], checkForErrors: false)
             }
         }
+    }
+
+    func removeExternalSubtitles() {
+        pendingSubtitleUrl = nil
+        guard mpv != nil else { return }
+        noteTrackSwitch()
+        removeExternalSubtitleTracks()
         setStringProperty("sid", "no")
     }
 
@@ -1111,15 +1120,7 @@ final class MPVPlayerViewController: UIViewController {
         pendingSubtitleUrl = nil
         guard mpv != nil else { return }
         noteTrackSwitch()
-        let count = getInt("track-list/count")
-        for i in stride(from: count - 1, through: 0, by: -1) {
-            let type = getString("track-list/\(i)/type") ?? ""
-            let external = getFlag("track-list/\(i)/external")
-            if type == "sub" && external {
-                let id = getInt("track-list/\(i)/id")
-                command("sub-remove", args: ["\(id)"], checkForErrors: false)
-            }
-        }
+        removeExternalSubtitleTracks()
         if trackId >= 0 {
             selectSubtitle(trackId)
         } else {
