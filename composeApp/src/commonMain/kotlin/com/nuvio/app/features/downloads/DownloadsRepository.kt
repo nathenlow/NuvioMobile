@@ -459,17 +459,7 @@ object DownloadsRepository {
 
     fun cancelDownload(downloadId: String) {
         ensureLoaded()
-        val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
-
-        activeHandles.remove(downloadId)?.cancel()
-        startQueue.remove(downloadId)
-        DownloadsPlatformDownloader.removeFile(playableLocalFileUri(item) ?: item.localFileUri)
-        DownloadsPlatformDownloader.removePartialFile(item.fileName)
-
-        publish(_uiState.value.items.filterNot { it.id == downloadId })
-        persist()
-        pumpQueue()
-        resumeWaitingForSpace()
+        removeDownloads(_uiState.value.items.filter { it.id == downloadId })
     }
 
     /**
@@ -482,19 +472,7 @@ object DownloadsRepository {
         val targets = _uiState.value.items.filter { item ->
             item.status != DownloadStatus.Completed && (showId == null || item.parentMetaId.trim() == showId)
         }
-        if (targets.isEmpty()) return 0
-
-        targets.forEach { item ->
-            activeHandles.remove(item.id)?.cancel()
-            startQueue.remove(item.id)
-            DownloadsPlatformDownloader.removeFile(playableLocalFileUri(item) ?: item.localFileUri)
-            DownloadsPlatformDownloader.removePartialFile(item.fileName)
-        }
-        val removedIds = targets.mapTo(hashSetOf()) { it.id }
-        publish(_uiState.value.items.filterNot { it.id in removedIds })
-        persist()
-        pumpQueue()
-        return targets.size
+        return removeDownloads(targets)
     }
 
     /**
@@ -734,6 +712,7 @@ object DownloadsRepository {
         return removeDownloads(_uiState.value.items.filter { it.id in downloadIds })
     }
 
+    /** Stops the given downloads and removes them with their files. Returns how many there were. */
     private fun removeDownloads(targets: List<DownloadItem>): Int {
         if (targets.isEmpty()) return 0
         targets.forEach { item ->

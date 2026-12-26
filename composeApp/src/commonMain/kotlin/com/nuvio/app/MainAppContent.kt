@@ -1899,10 +1899,10 @@ internal fun MainAppContent(
                 key(posterActionTarget) {
                     val downloaded = checkNotNull(posterActionTarget.downloadedTitle)
                     val preview = posterActionTarget.preview
-                    val downloadsUi by DownloadsRepository.uiState.collectAsStateWithLifecycle()
+                    val completedDownloads by DownloadsRepository.uiState.collectMappedAsState { it.completedItems }
                     val progressState by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
                     val watchedDownloads = if (downloaded.isSeries) {
-                        downloadsUi.items.watchedDownloadsOf(downloaded.metaId, progressState)
+                        completedDownloads.watchedDownloadsOf(downloaded.metaId, progressState)
                     } else {
                         emptyList()
                     }
@@ -1956,9 +1956,9 @@ internal fun MainAppContent(
                 )
             }
             downloadedTitleWatchedToDelete?.let { target ->
-                val downloadsUi by DownloadsRepository.uiState.collectAsStateWithLifecycle()
+                val completedDownloads by DownloadsRepository.uiState.collectMappedAsState { it.completedItems }
                 val progressState by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
-                val watchedDownloads = downloadsUi.items.watchedDownloadsOf(target.metaId, progressState)
+                val watchedDownloads = completedDownloads.watchedDownloadsOf(target.metaId, progressState)
                 NuvioStatusModal(
                     title = stringResource(Res.string.downloads_delete_watched_title),
                     message = stringResource(Res.string.downloads_delete_watched_message, watchedDownloads.size),

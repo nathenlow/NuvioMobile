@@ -1,33 +1,12 @@
 package com.nuvio.app.features.downloads
 
-import android.util.AtomicFile
-import java.io.File
-
 internal actual class DownloadArtworkStorage actual constructor(localVideoUri: String) {
-    private val directory = File(DownloadsDrive.sidecarBase(localVideoUri).path + ".artwork")
+    private val folder = DownloadSideFolder(localVideoUri, ".artwork")
 
-    actual fun write(fileName: String, bytes: ByteArray) {
-        check(directory.isDirectory || directory.mkdirs()) { "Cannot create artwork directory" }
-        val file = AtomicFile(file(fileName))
-        val output = file.startWrite()
-        try {
-            output.write(bytes)
-            file.finishWrite(output)
-        } catch (error: Throwable) {
-            file.failWrite(output)
-            throw error
-        }
-    }
+    actual fun write(fileName: String, bytes: ByteArray) = folder.write(fileName, bytes)
 
     actual fun localFileUri(fileName: String): String? =
-        file(fileName).takeIf { it.isFile && it.length() > 0L }?.toURI()?.toString()
+        folder.file(fileName).takeIf { it.isFile && it.length() > 0L }?.toURI()?.toString()
 
-    actual fun remove() {
-        directory.deleteRecursively()
-    }
-
-    private fun file(fileName: String): File {
-        require(fileName.isNotBlank() && File(fileName).name == fileName && fileName != "." && fileName != "..")
-        return File(directory, fileName)
-    }
+    actual fun remove() = folder.remove()
 }

@@ -1,9 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import kotlinx.cinterop.ExperimentalForeignApi
-import platform.Foundation.NSFileManager
 import platform.Foundation.NSString
-import platform.Foundation.NSURL
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
 import platform.Foundation.stringWithContentsOfFile
@@ -11,26 +9,17 @@ import platform.Foundation.writeToFile
 
 @OptIn(ExperimentalForeignApi::class)
 internal actual class DownloadSubtitleStorage actual constructor(localVideoUri: String) {
-    private val directory = requireNotNull(NSURL(string = localVideoUri).path) + ".subtitles"
+    private val folder = DownloadSideFolder(localVideoUri, ".subtitles")
 
     actual fun read(fileName: String): String? =
-        NSString.stringWithContentsOfFile(path(fileName), NSUTF8StringEncoding, null)
+        NSString.stringWithContentsOfFile(folder.path(fileName), NSUTF8StringEncoding, null)
 
     actual fun write(fileName: String, text: String) {
-        check(NSFileManager.defaultManager.createDirectoryAtPath(directory, true, null, null))
-        check(NSString.create(string = text).writeToFile(path(fileName), true, NSUTF8StringEncoding, null))
+        folder.create()
+        check(NSString.create(string = text).writeToFile(folder.path(fileName), true, NSUTF8StringEncoding, null))
     }
 
-    actual fun localFileUri(fileName: String): String? =
-        path(fileName).takeIf { NSFileManager.defaultManager.fileExistsAtPath(it) }
-            ?.let { NSURL.fileURLWithPath(it).absoluteString }
+    actual fun localFileUri(fileName: String): String? = folder.localFileUri(fileName)
 
-    actual fun remove() {
-        NSFileManager.defaultManager.removeItemAtPath(directory, null)
-    }
-
-    private fun path(fileName: String): String {
-        require(fileName.isNotBlank() && '/' !in fileName && fileName != "." && fileName != "..")
-        return "$directory/$fileName"
-    }
+    actual fun remove() = folder.remove()
 }

@@ -189,14 +189,7 @@ private fun ProfileOverview(
     update: ((DownloadProfile) -> DownloadProfile) -> Unit,
     onBack: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = nuvioSafeBottomPadding(24.dp)),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    EditorPage {
         BackRow(Res.string.downloads_profile_back, onBack)
         if (readOnly) {
             Text(profile.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -607,14 +600,7 @@ private fun ConditionOptions(
     var maxText by remember { mutableStateOf(initial.maxGb?.toString().orEmpty()) }
     val type = draft.type
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = nuvioSafeBottomPadding(24.dp)),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    EditorPage {
         BackRow(Res.string.downloads_dialog_cancel, onBack)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(type.icon(), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -933,6 +919,20 @@ private fun ProfileCondition.summary(): String {
 }
 
 // ---- Small pieces -----------------------------------------------------------------------------
+
+/** A scrolling page of the editor. */
+@Composable
+private fun EditorPage(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = nuvioSafeBottomPadding(24.dp)),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content,
+    )
+}
 
 @Composable
 private fun BackRow(label: StringResource, onClick: () -> Unit) {

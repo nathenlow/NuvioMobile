@@ -1,36 +1,17 @@
 package com.nuvio.app.features.downloads
 
 import android.util.AtomicFile
-import java.io.File
 
 internal actual class DownloadSubtitleStorage actual constructor(localVideoUri: String) {
-    private val directory = File(DownloadsDrive.sidecarBase(localVideoUri).path + ".subtitles")
+    private val folder = DownloadSideFolder(localVideoUri, ".subtitles")
 
     actual fun read(fileName: String): String? =
-        runCatching { AtomicFile(file(fileName)).readFully().decodeToString() }.getOrNull()
+        runCatching { AtomicFile(folder.file(fileName)).readFully().decodeToString() }.getOrNull()
 
-    actual fun write(fileName: String, text: String) {
-        check(directory.isDirectory || directory.mkdirs()) { "Cannot create subtitle directory" }
-        val file = AtomicFile(file(fileName))
-        val output = file.startWrite()
-        try {
-            output.write(text.toByteArray(Charsets.UTF_8))
-            file.finishWrite(output)
-        } catch (error: Throwable) {
-            file.failWrite(output)
-            throw error
-        }
-    }
+    actual fun write(fileName: String, text: String) = folder.write(fileName, text.encodeToByteArray())
 
     actual fun localFileUri(fileName: String): String? =
-        file(fileName).takeIf { it.isFile }?.toURI()?.toString()
+        folder.file(fileName).takeIf { it.isFile }?.toURI()?.toString()
 
-    actual fun remove() {
-        directory.deleteRecursively()
-    }
-
-    private fun file(fileName: String): File {
-        require(fileName.isNotBlank() && File(fileName).name == fileName && fileName != "." && fileName != "..")
-        return File(directory, fileName)
-    }
+    actual fun remove() = folder.remove()
 }

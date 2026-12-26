@@ -22,6 +22,7 @@ import kotlin.time.TimeSource
 private const val BASE_URL = "https://api.trakt.tv"
 
 private val NON_ALPHANUMERIC = Regex("[^a-z0-9]+")
+private val NUMBERED_EPISODE = Regex("(?:episode|ep|e) \\d+")
 private val COLLAPSED_SPACES = Regex("\\s+")
 private val titleMutex = Mutex()
 private val normalizedTitleCache = mutableMapOf<String, String>()
@@ -686,11 +687,7 @@ object TraktEpisodeMappingService {
     }
 
     private fun isUsefulEpisodeTitle(normalizedTitle: String): Boolean {
-        if (normalizedTitle.isBlank()) return false
-        if (normalizedTitle.matches(Regex("episode \\d+"))) return false
-        if (normalizedTitle.matches(Regex("ep \\d+"))) return false
-        if (normalizedTitle.matches(Regex("e \\d+"))) return false
-        return true
+        return normalizedTitle.isNotBlank() && !normalizedTitle.matches(NUMBERED_EPISODE)
     }
 }
 

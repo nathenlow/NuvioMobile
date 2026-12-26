@@ -131,12 +131,7 @@ internal object EmbeddedSubtitleTimelineLoader {
         sourceUrl: String,
         sourceHeaders: Map<String, String> = emptyMap(),
     ): IndexedEmbeddedTimeline? {
-        if (!sourceUrl.startsWith("http://", ignoreCase = true) &&
-            !sourceUrl.startsWith("https://", ignoreCase = true) &&
-            !sourceUrl.startsWith("file:", ignoreCase = true)
-        ) {
-            return null
-        }
+        if (!isSyncableSource(sourceUrl)) return null
 
         val cacheKey = "$sourceUrl#${sourceHeaders.hashCode()}"
         val nowNs = autoSyncNanoTime()
@@ -1583,7 +1578,7 @@ internal object EmbeddedSubtitleTimelineLoader {
         val end = start + length - 1L
         if (end < start) return null
 
-        if (sourceUrl.startsWith("file:", ignoreCase = true)) {
+        if (isLocalFileUrl(sourceUrl)) {
             // A downloaded file: read the range straight from disk, as the server would answer it.
             val local = autoSyncReadLocalFileRange(sourceUrl, start, length) ?: return null
             if (requireExactLength && local.bytes.size != length) return null
