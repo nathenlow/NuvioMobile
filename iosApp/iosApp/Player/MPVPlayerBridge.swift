@@ -280,6 +280,16 @@ private struct PendingLoadRequest {
     let queuedAtUptime: TimeInterval
 }
 
+/// Where the video was when the audio or subtitle track last changed.
+private struct TrackSwitch {
+    /// How long after the change an end of the file can still come from it, in seconds.
+    static let window: TimeInterval = 3
+
+    let position: Double
+    let uptime: TimeInterval
+    var wasPlaying: Bool
+}
+
 // MARK: - MPV Player View Controller
 
 final class MPVPlayerViewController: UIViewController {
@@ -318,6 +328,7 @@ final class MPVPlayerViewController: UIViewController {
     /// the remembered one as soon as add-ons answer, often while the stream still opens) waits here.
     private var pendingSubtitleUrl: String?
     private(set) var isFileLoaded = false
+    private var trackSwitch: TrackSwitch?
     private var pendingLoadRetryWorkItem: DispatchWorkItem?
     private var mpv: OpaquePointer?
     private var cachedNowPlayingMetadata: CachedNowPlayingMetadata?
@@ -711,6 +722,7 @@ final class MPVPlayerViewController: UIViewController {
         isPlayerLoading = true
         isPlayerEnded = false
         isFileLoaded = false
+        trackSwitch = nil
         applyAudioLanguagePreferences(preferredAudioLanguages)
         startupSubtitles = request.subtitles
         command("loadfile", args: [request.urlString, "replace"])
@@ -769,18 +781,21 @@ final class MPVPlayerViewController: UIViewController {
     func pausePlayback() {
         guard mpv != nil else { return }
         setFlag("pause", true)
+        trackSwitch?.wasPlaying = false
         isPlayerPlaying = false
         syncNowPlayingPlaybackState(isPlaying: false)
     }
 
     func seekToMs(_ ms: Int64) {
         guard mpv != nil else { return }
+        trackSwitch = nil
         let seconds = Double(ms) / 1000.0
         command("seek", args: [String(format: "%.3f", seconds), "absolute"])
     }
 
     func seekByMs(_ ms: Int64, exact: Bool = false) {
         guard mpv != nil else { return }
+        trackSwitch = nil
         let seconds = Double(ms) / 1000.0
         let seekMode = exact ? "relative+exact" : "relative"
         command("seek", args: [String(format: "%.3f", seconds), seekMode])
@@ -873,8 +888,35 @@ final class MPVPlayerViewController: UIViewController {
 
     // MARK: - Track selection
 
+    /// Call before changing tracks. mpv can report the end of the file right after a switch,
+    /// although the video is still in the middle.
+    private func noteTrackSwitch() {
+        guard isFileLoaded, !getFlag("eof-reached") else { return }
+        trackSwitch = TrackSwitch(
+            position: getDouble("time-pos"),
+            uptime: ProcessInfo.processInfo.systemUptime,
+            wasPlaying: !getFlag("pause")
+        )
+    }
+
+    /// Goes on from where the video was when a track switch made mpv stop. Tries once per switch.
+    private func resumeAfterTrackSwitch(position: Double, duration: Double, speed: Double) -> Bool {
+        guard let change = trackSwitch else { return false }
+        trackSwitch = nil
+        let elapsed = ProcessInfo.processInfo.systemUptime - change.uptime
+        // The furthest the video can have played since, with a second to spare.
+        let latest = change.position + (elapsed + 1) * max(speed, 1)
+        guard elapsed <= TrackSwitch.window, latest < duration else { return false }
+        let target = (change.position...latest).contains(position) ? position : change.position
+        command("seek", args: [String(format: "%.3f", target), "absolute+exact"], checkForErrors: false)
+        // keep-open pauses the video at the end.
+        if change.wasPlaying { setFlag("pause", false) }
+        return true
+    }
+
     func selectAudio(_ trackId: Int) {
         guard mpv != nil else { return }
+        noteTrackSwitch()
         var id = Int64(trackId)
         mpv_set_property(mpv, "aid", MPV_FORMAT_INT64, &id)
     }
@@ -891,6 +933,7 @@ final class MPVPlayerViewController: UIViewController {
 
     func selectSubtitle(_ trackId: Int) {
         guard mpv != nil else { return }
+        noteTrackSwitch()
         if trackId < 0 {
             setStringProperty("sid", "no")
         } else {
@@ -969,6 +1012,7 @@ final class MPVPlayerViewController: UIViewController {
     func removeExternalSubtitles() {
         pendingSubtitleUrl = nil
         guard mpv != nil else { return }
+        noteTrackSwitch()
         let count = getInt("track-list/count")
         for i in stride(from: count - 1, through: 0, by: -1) {
             let type = getString("track-list/\(i)/type") ?? ""
@@ -984,6 +1028,7 @@ final class MPVPlayerViewController: UIViewController {
     func removeExternalSubtitlesAndSelect(_ trackId: Int) {
         pendingSubtitleUrl = nil
         guard mpv != nil else { return }
+        noteTrackSwitch()
         let count = getInt("track-list/count")
         for i in stride(from: count - 1, through: 0, by: -1) {
             let type = getString("track-list/\(i)/type") ?? ""
@@ -1129,12 +1174,14 @@ final class MPVPlayerViewController: UIViewController {
         let cached = getDouble("demuxer-cache-time")
         let speed = getDouble("speed")
         let paused = getFlag("pause")
-        let eofReached = getFlag("eof-reached")
+        var eofReached = getFlag("eof-reached")
+        let resumed = eofReached && resumeAfterTrackSwitch(position: position, duration: duration, speed: speed)
+        if resumed { eofReached = false }
         let idle = getFlag("core-idle")
         let seeking = getFlag("seeking")
         let bufferingCache = getFlag("paused-for-cache")
 
-        isPlayerLoading = (idle && !paused && !eofReached) || seeking || bufferingCache
+        isPlayerLoading = (idle && !paused && !eofReached) || seeking || bufferingCache || resumed
         isPlayerPlaying = !paused && !idle && !eofReached
         isPlayerEnded = eofReached
         durationMs = Int64(duration * 1000)

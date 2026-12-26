@@ -316,7 +316,15 @@ data class PlayerPlaybackSnapshot(
     val playbackSpeed: Float = 1f,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
-)
+) {
+    /** Where Play has to seek first, because an engine at its end does not go on by itself. */
+    val restartPositionMs: Long?
+        get() = when {
+            isEnded -> 0L
+            endedEarly -> positionMs
+            else -> null
+        }
+}
 
 data class PlayerNowPlayingInfo(
     val title: String,

@@ -173,9 +173,7 @@ internal fun PlayerScreenRuntime.togglePlayback() {
         shouldPlay = false
         playerController?.pause()
     } else {
-        if (playbackSnapshot.isEnded) {
-            playerController?.seekTo(0L)
-        }
+        playbackSnapshot.restartPositionMs?.let { playerController?.seekTo(it) }
         shouldPlay = true
         playerController?.play()
     }
@@ -185,13 +183,13 @@ internal fun PlayerScreenRuntime.togglePlayback() {
 
 /** Sets the requested state; system controls may send pause, skip and play in a row. */
 internal fun PlayerScreenRuntime.setPlaybackPlaying(playing: Boolean) {
-    if (playing == shouldPlay) return
+    if (playing == shouldPlay && !(playing && playbackSnapshot.endedEarly)) return
     if (isPartyControlLocked) {
         toggleOwnPlayback()
         return
     }
-    val restart = playing && playbackSnapshot.isEnded
-    if (restart) playerController?.seekTo(0L)
+    val restartMs = playbackSnapshot.restartPositionMs.takeIf { playing }
+    restartMs?.let { playerController?.seekTo(it) }
     shouldPlay = playing
     if (playing) playerController?.play() else playerController?.pause()
     // A seek issued just before may not be reflected in the playback snapshot yet.
@@ -199,7 +197,7 @@ internal fun PlayerScreenRuntime.setPlaybackPlaying(playing: Boolean) {
         ?.takeIf { (_, mark) -> mark.elapsedNow() < PendingSeekWindow }
         ?.first
         ?: currentPlaybackPositionMs()
-    publishPartyPlayback(positionMs = if (restart) 0L else positionMs)
+    publishPartyPlayback(positionMs = restartMs ?: positionMs)
 }
 
 internal fun PlayerScreenRuntime.seekBy(offsetMs: Long) {

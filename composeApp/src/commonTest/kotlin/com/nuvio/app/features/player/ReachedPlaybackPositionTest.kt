@@ -77,6 +77,16 @@ class ReachedPlaybackPositionTest {
         assertEquals(120_000L, reached.resolve(seeking.copy(positionMs = DURATION_MS)).positionMs)
     }
 
+    @Test
+    fun playGoesOnFromAnEarlyEndAndStartsOverAfterARealOne() {
+        reached.resolve(playing(120_000L))
+        assertEquals(null, reached.resolve(playing(120_000L)).restartPositionMs)
+        assertEquals(120_000L, reached.resolve(ended(120_000L)).restartPositionMs)
+
+        reached.resolve(playing(599_800L))
+        assertEquals(0L, reached.resolve(ended(DURATION_MS)).restartPositionMs)
+    }
+
     private fun assertEndsEarlyAt(positionMs: Long, reported: Long = DURATION_MS) {
         val snapshot = reached.resolve(ended(reported))
         assertFalse(snapshot.isEnded)
