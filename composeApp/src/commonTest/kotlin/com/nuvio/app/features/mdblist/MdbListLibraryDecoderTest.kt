@@ -145,9 +145,17 @@ class MdbListLibraryDecoderTest {
     }
 
     @Test
+    fun `items without an id are left out of the list`() {
+        for (body in listOf("""{"movies":[{}]}""", """{"movies":[{"id":0}]}""")) {
+            assertEquals(emptyList(), decodeMdbListLibraryPage(body).items)
+        }
+        val page = decodeMdbListLibraryPage("""{"movies":[{"id":0},{"id":7}]}""")
+        assertEquals(1, page.items.size)
+    }
+
+    @Test
     fun `malformed pages and conflicting media types fail without inventing items`() = runTest {
-        for (body in listOf("{}", "null", "[] junk", """{"movies":[{}]}""", """{"movies":[{"id":0}]}""",
-            """[{"id":1}]""", """{"movies":[{"id":1,"mediatype":"show"}]}""", """{"movies":[{"id":1,"mediatype":"unknown"}]}""")) {
+        for (body in listOf("{}", "null", "[] junk", """[{"id":1}]""", """{"movies":[{"id":1,"mediatype":"show"}]}""", """{"movies":[{"id":1,"mediatype":"unknown"}]}""")) {
             expectMdbListFailure<MdbListDecodingException> { decodeMdbListLibraryPage(body) }
         }
     }

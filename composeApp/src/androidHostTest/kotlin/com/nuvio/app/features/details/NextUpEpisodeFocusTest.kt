@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import com.nuvio.app.core.cache.ExpiringCache
 import com.nuvio.app.ContentPlayAction
 import com.nuvio.app.DetailsDestination
 import com.nuvio.app.core.ui.NuvioContinueWatchingActionSheet
@@ -215,7 +216,7 @@ class NextUpEpisodeFocusTest {
             .newInstance(meta, null, null)
         val cache = repositoryClass.getDeclaredField("cachedMetaByRequestKey")
             .apply { isAccessible = true }
-            .get(MetaDetailsRepository) as MutableMap<String, Any>
+            .get(MetaDetailsRepository) as ExpiringCache<String, Any>
         cache["${meta.type}:${meta.id}"] = entry
     }
 }
