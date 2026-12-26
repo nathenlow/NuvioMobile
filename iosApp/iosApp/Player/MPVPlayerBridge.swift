@@ -845,7 +845,7 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func selectedSubtitle() -> ReloadState.Subtitle {
-        guard let id = getString("sid"), Int(id) != nil else { return .off }
+        guard let id = getString("sid"), id != "no" else { return .off }
         for i in 0..<getInt("track-list/count") {
             guard getString("track-list/\(i)/type") == "sub", getFlag("track-list/\(i)/selected"),
                   getFlag("track-list/\(i)/external"),
