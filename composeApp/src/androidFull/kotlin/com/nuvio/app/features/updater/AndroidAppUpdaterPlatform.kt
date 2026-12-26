@@ -78,9 +78,8 @@ object AndroidAppUpdaterPlatform {
             val safeName = assetName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             val destination = File(File(context.cacheDir, "updates"), safeName)
             destination.parentFile?.mkdirs()
-            if (destination.exists()) {
-                destination.delete()
-            }
+            // Earlier updates are installed by now, or were given up on.
+            destination.parentFile?.listFiles()?.forEach { it.delete() }
 
             val request = Request.Builder()
                 .url(assetUrl)

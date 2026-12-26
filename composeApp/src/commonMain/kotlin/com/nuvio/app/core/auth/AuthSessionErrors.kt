@@ -47,12 +47,16 @@ internal fun Throwable.isInvalidRefreshError(): Boolean {
     return invalidRefreshMarkers.any(messages::contains)
 }
 
+private val missingUser = Regex("""\buser\b.{0,60}\b(does not exist|not found|deleted)\b|\buser_not_found\b""")
+
+/** Words of a database error, which can say "does not exist" without being about the account. */
+private val databaseObject = Regex("""\b(function|column|relation|table|schema|operator|type|constraint|role|database)\b""")
+
+/** Wiping the account's data follows from this, so only an answer from the server that is about the user counts. */
 internal fun Throwable.isDeletedAccountError(): Boolean {
+    if (findCause<RestException>() == null) return false
     val messages = authMessages()
-    return (
-        "user" in messages &&
-            ("does not exist" in messages || "not found" in messages || "deleted" in messages)
-        ) || (
+    return (missingUser.containsMatchIn(messages) && !databaseObject.containsMatchIn(messages)) || (
         "foreign key" in messages &&
             ("auth.users" in messages || "user_id" in messages)
         )
@@ -61,7 +65,8 @@ internal fun Throwable.isDeletedAccountError(): Boolean {
 private fun Throwable.authMessages(): String = buildString {
     var current: Throwable? = this@authMessages
     while (current != null) {
-        append(current.message.orEmpty())
+        // A RestException's message goes on with the request's address and headers.
+        append(current.message.orEmpty().substringBefore("URL:"))
         append(' ')
         if (current is RestException) {
             append(current.error)

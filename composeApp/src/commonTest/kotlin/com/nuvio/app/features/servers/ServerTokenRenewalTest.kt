@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -68,6 +69,29 @@ class ServerTokenRenewalTest {
         val token = ServerRepository.call(CONNECTION) { _, session -> session.token }
 
         assertEquals("token-2", token)
+    }
+
+    @Test
+    fun aServerThatMovedIsFoundAgainWithoutEndingOtherCalls() = runTest {
+        var searches = 0
+        install(object : RenewingProvider() {
+            override suspend fun findServer(session: ServerSession): ServerLocation {
+                searches++
+                return ServerLocation("https://moved.example", listOf(ServerAddress("https://moved.example")))
+            }
+        })
+
+        val address = ServerRepository.call(CONNECTION) { _, session ->
+            if (session.connection.address != "https://moved.example") throw ServerException(ServerFailure.UNREACHABLE)
+            session.connection.address
+        }
+
+        assertEquals("https://moved.example", address)
+        assertEquals("https://moved.example", ServerRepository.connection(CONNECTION)?.address)
+        assertFailsWith<ServerException> {
+            ServerRepository.call(CONNECTION) { _, _ -> throw ServerException(ServerFailure.UNREACHABLE) }
+        }
+        assertEquals(1, searches)
     }
 
     @Test

@@ -40,15 +40,13 @@ internal actual object PlatformLocalAccountDataCleaner {
         "nuvio_collections",
         "nuvio_plugins",
         "nuvio_member_access",
-    )
-
-    /** Kept when an account signs out, but still separate for each profile. */
-    private val otherProfilePreferenceNames = listOf(
         "nuvio_card_depth_style",
         "nuvio_custom_poster_url",
         "nuvio_meta_screen_settings",
         "nuvio_player_track_preferences",
+        "nuvio_resume_prompt",
         "nuvio_search_history",
+        "nuvio_sync_markers",
         "nuvio_tmdb_settings",
         "nuvio_trakt_comments",
         "nuvio_trakt_sync",
@@ -63,7 +61,7 @@ internal actual object PlatformLocalAccountDataCleaner {
 
     actual fun wipeProfile(profileId: Int) {
         val context = appContext ?: return
-        (preferenceNames + otherProfilePreferenceNames).forEach { name ->
+        preferenceNames.forEach { name ->
             val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
             val keys = preferences.all.keys.filter { it.endsWith("_$profileId") }
             if (keys.isEmpty()) return@forEach

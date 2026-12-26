@@ -14,6 +14,8 @@ internal actual object PlatformLocalAccountDataCleaner {
         "avatar_catalog_payload",
         "anonymous_user_id",
         "member_access_payload",
+        "nuvio_resume_prompt_was_in_player",
+        "nuvio_resume_prompt_last_player_video_id",
     )
     private val profilePinCachePrefixes = listOf("profile_pin_cache_")
     private val profileIndexedPrefixes = listOf(
@@ -78,7 +80,33 @@ internal actual object PlatformLocalAccountDataCleaner {
         "collection_mobile_settings_payload",
         "collections_payload",
         "collections_sync_marker",
+        "search_history_payload",
+        "recent_searches_enabled",
+        "custom_poster_url_pattern",
+        "custom_poster_enabled_screens",
+        "meta_screen_settings_payload",
+        "card_depth_style_payload",
+        "comments_enabled",
+        "settings_sync_marker",
+        "credentials_sync_marker",
+        "tmdb_enabled",
+        "tmdb_api_key",
+        "tmdb_language",
+        "tmdb_use_trailers",
+        "tmdb_use_artwork",
+        "tmdb_use_basic_info",
+        "tmdb_use_details",
+        "tmdb_use_credits",
+        "tmdb_use_productions",
+        "tmdb_use_networks",
+        "tmdb_use_episodes",
+        "tmdb_use_season_posters",
+        "tmdb_use_more_like_this",
+        "tmdb_use_collections",
     )
+
+    /** Track choices, whose keys also name the title: "audio_language|tt123_1". */
+    private val trackPreferencePrefixes = listOf("subtitle_", "addon_subtitle_", "audio_")
 
     actual fun wipeProfile(profileId: Int) {
         val defaults = NSUserDefaults.standardUserDefaults
@@ -110,7 +138,8 @@ internal actual object PlatformLocalAccountDataCleaner {
             val keyString = key as? String ?: continue
             if (
                 keyString.startsWith("stream_link_") ||
-                keyString.startsWith("cw_enrichment_cache_")
+                keyString.startsWith("cw_enrichment_cache_") ||
+                ('|' in keyString && trackPreferencePrefixes.any(keyString::startsWith))
             ) {
                 defaults.removeObjectForKey(keyString)
             }

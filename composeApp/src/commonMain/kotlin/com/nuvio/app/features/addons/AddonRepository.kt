@@ -219,6 +219,28 @@ object AddonRepository {
 
     suspend fun installWithTrackingConsent(manifest: AddonManifest): AddAddonResult {
         _pendingTrackingConsent.value = null
+        return installAgreed(manifest)
+    }
+
+    private val _pendingLinkInstall = MutableStateFlow<AddonManifest?>(null)
+
+    /** An addon from a link, waiting for the user to agree. */
+    val pendingLinkInstall: StateFlow<AddonManifest?> = _pendingLinkInstall.asStateFlow()
+
+    fun requestLinkInstall(manifest: AddonManifest) {
+        _pendingLinkInstall.value = manifest
+    }
+
+    fun dismissLinkInstall() {
+        _pendingLinkInstall.value = null
+    }
+
+    suspend fun installFromLink(manifest: AddonManifest): AddAddonResult {
+        _pendingLinkInstall.value = null
+        return installAgreed(manifest)
+    }
+
+    private suspend fun installAgreed(manifest: AddonManifest): AddAddonResult {
         if (isUsingPrimaryAddonsFromSecondaryProfile()) {
             return AddAddonResult.Error(getString(Res.string.profile_primary_addons_required))
         }
@@ -228,7 +250,8 @@ object AddonRepository {
         return installManifest(manifest.transportUrl, manifest)
     }
 
-    suspend fun addAddon(rawUrl: String): AddAddonResult {
+    /** Installs the addon at [rawUrl]; with [askFirst] it only looks it up, for the user to agree to. */
+    suspend fun addAddon(rawUrl: String, askFirst: Boolean = false): AddAddonResult {
         if (isUsingPrimaryAddonsFromSecondaryProfile()) {
             return AddAddonResult.Error(getString(Res.string.profile_primary_addons_required))
         }
@@ -258,6 +281,7 @@ object AddonRepository {
         if (manifest.isTrackingAddon) {
             return AddAddonResult.TrackingConsentRequired(manifest)
         }
+        if (askFirst) return AddAddonResult.ConfirmationRequired(manifest)
         return installManifest(manifestUrl, manifest)
     }
 

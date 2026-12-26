@@ -4,40 +4,41 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.poster.CustomPosterUrlRepository
+import com.nuvio.app.core.poster.CustomPosterUrlStorage
+import com.nuvio.app.core.ui.CardDepthStyleRepository
+import com.nuvio.app.core.ui.CardDepthStyleStorage
+import com.nuvio.app.core.ui.PosterCardStyleRepository
+import com.nuvio.app.core.ui.PosterCardStyleStorage
 import com.nuvio.app.features.collection.CollectionMobileSettingsRepository
 import com.nuvio.app.features.collection.CollectionMobileSettingsStorage
 import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.debrid.DebridSettingsStorage
-import com.nuvio.app.features.details.MetaScreenSettingsStorage
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
+import com.nuvio.app.features.details.MetaScreenSettingsStorage
 import com.nuvio.app.features.mdblist.MdbListMetadataService
-import com.nuvio.app.features.mdblist.MdbListSettingsStorage
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
+import com.nuvio.app.features.mdblist.MdbListSettingsStorage
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
-import com.nuvio.app.features.player.PlayerSettingsStorage
 import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.player.PlayerSettingsStorage
 import com.nuvio.app.features.profiles.ProfileRepository
-import com.nuvio.app.core.ui.CardDepthStyleRepository
-import com.nuvio.app.core.ui.CardDepthStyleStorage
-import com.nuvio.app.core.ui.PosterCardStyleRepository
-import com.nuvio.app.core.poster.CustomPosterUrlRepository
-import com.nuvio.app.core.poster.CustomPosterUrlStorage
-import com.nuvio.app.core.ui.PosterCardStyleStorage
-import com.nuvio.app.features.settings.ThemeSettingsStorage
 import com.nuvio.app.features.settings.ThemeSettingsRepository
+import com.nuvio.app.features.settings.ThemeSettingsStorage
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.streams.StreamBadgeSettingsStorage
-import com.nuvio.app.features.tmdb.TmdbSettingsStorage
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
-import com.nuvio.app.features.trakt.TraktCommentsStorage
-import com.nuvio.app.features.trakt.TraktCommentsSettings
-import com.nuvio.app.features.trakt.TraktSettingsStorage
+import com.nuvio.app.features.tmdb.TmdbSettingsStorage
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
-import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesStorage
+import com.nuvio.app.features.trakt.TraktCommentsSettings
+import com.nuvio.app.features.trakt.TraktCommentsStorage
+import com.nuvio.app.features.trakt.TraktSettingsStorage
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
+import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesStorage
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -61,6 +62,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
 private const val PUSH_DEBOUNCE_MS = 1500L
+private const val SETTINGS_MARKER = "settings_sync_marker"
 
 object ProfileSettingsSync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -73,9 +75,6 @@ object ProfileSettingsSync {
 
     @Volatile
     private var isApplyingRemoteBlob: Boolean = false
-
-    @Volatile
-    private var isServerSyncInFlight: Boolean = false
 
     @Volatile
     private var skipNextPushSignature: String? = null
@@ -104,6 +103,10 @@ object ProfileSettingsSync {
         ProviderCredentialSync.onProfileChanged()
     }
 
+    /**
+     * Takes over the account's settings, or uploads this device's when they are newer: changed while offline, or
+     * while the answer was on its way. Returns whether anything here changed, and throws when the sync failed.
+     */
     suspend fun pull(profileId: Int): Boolean {
         ensureRepositoriesLoaded()
         return syncMutex.withLock {
@@ -111,10 +114,16 @@ object ProfileSettingsSync {
                 log.d { "pull(profileId=$profileId) — skipped because profile is no longer active" }
                 return@withLock false
             }
-            isServerSyncInFlight = true
+            val userId = signedInUserId()
             try {
                 val localBlob = exportSettingsBlob()
                 if (ProfileRepository.activeProfileId != profileId) return@withLock false
+                val marker = loadMarker(profileId)
+                if (userId != null && marker.unsent && marker.syncedUserId == userId) {
+                    pushToRemoteLocked(profileId, localBlob, userId)
+                    log.i { "pull(profileId=$profileId) — uploaded local changes instead" }
+                    return@withLock false
+                }
                 val localSignature = buildSignature(localBlob)
 
                 val params = buildJsonObject {
@@ -123,60 +132,77 @@ object ProfileSettingsSync {
                 }
                 val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profile_settings_blob", params)
                 if (ProfileRepository.activeProfileId != profileId) return@withLock false
-                val response = result.decodeList<SettingsBlobResponse>().firstOrNull()
-                val remoteJson = response?.settingsJson
+                val remoteJson = result.decodeList<SettingsBlobResponse>().firstOrNull()?.settingsJson
+                val remoteBlob = remoteJson?.let {
+                    json.decodeFromJsonElement(MobileProfileSettingsBlob.serializer(), it)
+                }
 
-                if (remoteJson == null) {
-                    log.i { "pull(profileId=$profileId) — no remote settings blob found" }
+                val currentBlob = exportSettingsBlob()
+                if (ProfileRepository.activeProfileId != profileId) return@withLock false
+                val changedMeanwhile = buildSignature(currentBlob) != localSignature
+                val knowsAccount = userId != null && marker.syncedUserId == userId
+                if (userId != null && (remoteBlob == null && marker.unsent || changedMeanwhile && knowsAccount)) {
+                    pushToRemoteLocked(profileId, currentBlob, userId)
+                    log.i { "pull(profileId=$profileId) — kept local settings" }
                     return@withLock false
                 }
 
-                isApplyingRemoteBlob = true
-                try {
-                    val remoteBlob = runCatching {
-                        json.decodeFromJsonElement(MobileProfileSettingsBlob.serializer(), remoteJson)
-                    }.getOrElse { error ->
-                        log.e(error) { "pull(profileId=$profileId) — failed to decode remote settings blob" }
-                        return@withLock false
+                val applied = remoteBlob != null && buildSignature(remoteBlob) != buildSignature(currentBlob)
+                if (applied) {
+                    isApplyingRemoteBlob = true
+                    try {
+                        applyRemoteBlob(remoteBlob)
+                        skipNextPushSignature = currentObservedStateSignature()
+                    } finally {
+                        isApplyingRemoteBlob = false
                     }
-                    val remoteSignature = buildSignature(remoteBlob)
-                    if (remoteSignature == localSignature) {
-                        log.d { "pull(profileId=$profileId) — remote matches local" }
-                        return@withLock false
-                    }
-
-                    if (ProfileRepository.activeProfileId != profileId) return@withLock false
-                    applyRemoteBlob(remoteBlob)
-                    skipNextPushSignature = currentObservedStateSignature()
-                } finally {
-                    isApplyingRemoteBlob = false
                 }
-
-                log.i { "pull(profileId=$profileId) — applied remote settings blob" }
-                true
+                if (userId != null) saveMarker(profileId, DocumentSyncMarker(syncedUserId = userId))
+                log.i { "pull(profileId=$profileId) — remote=${remoteBlob != null} applied=$applied" }
+                applied
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 log.e(error) { "pull(profileId=$profileId) — FAILED" }
-                false
-            } finally {
-                isServerSyncInFlight = false
+                throw error
             }
         }
     }
 
-    suspend fun pushCurrentProfileToRemote(): Boolean {
+    /**
+     * Uploads the active profile's settings. They stay marked as unsent until that works, and until this device has
+     * read the account's settings once, so that a new device can't overwrite them with its defaults.
+     */
+    private suspend fun pushCurrentProfileToRemote(): Boolean {
         ensureRepositoriesLoaded()
         return syncMutex.withLock {
-            runCatching {
-                val profileId = ProfileRepository.activeProfileId
-                val blob = exportSettingsBlob()
-                if (ProfileRepository.activeProfileId != profileId) return@runCatching false
-                pushToRemoteLocked(profileId, blob)
+            val profileId = ProfileRepository.activeProfileId
+            val userId = signedInUserId() ?: return@withLock false
+            val blob = exportSettingsBlob()
+            if (ProfileRepository.activeProfileId != profileId) return@withLock false
+            val marker = loadMarker(profileId).copy(unsent = true)
+            saveMarker(profileId, marker)
+            if (marker.syncedUserId != userId) return@withLock false
+            try {
+                pushToRemoteLocked(profileId, blob, userId)
                 true
-            }.onFailure { error ->
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
                 log.e(error) { "pushCurrentProfileToRemote() — FAILED" }
-            }.getOrDefault(false)
+                false
+            }
         }
     }
+
+    private fun signedInUserId(): String? =
+        (AuthRepository.state.value as? AuthState.Authenticated)?.takeUnless { it.isAnonymous }?.userId
+
+    private fun loadMarker(profileId: Int): DocumentSyncMarker =
+        DocumentSyncMarker.decode(SyncMarkerStorage.load(SETTINGS_MARKER, profileId))
+
+    private fun saveMarker(profileId: Int, marker: DocumentSyncMarker) =
+        SyncMarkerStorage.save(SETTINGS_MARKER, profileId, marker.encode())
 
     @OptIn(FlowPreview::class)
     private fun observeLocalChangesAndPush() {
@@ -217,15 +243,14 @@ object ProfileSettingsSync {
                         lastSyncedSignature = signature
                         return@collect
                     }
-                    val authState = AuthRepository.state.value
-                    if (authState !is AuthState.Authenticated || authState.isAnonymous) return@collect
-                    if (isApplyingRemoteBlob || isServerSyncInFlight) return@collect
+                    if (signedInUserId() == null) return@collect
+                    if (isApplyingRemoteBlob) return@collect
                     if (pushCurrentProfileToRemote()) lastSyncedSignature = signature
                 }
         }
     }
 
-    private suspend fun pushToRemoteLocked(profileId: Int, blob: MobileProfileSettingsBlob) {
+    private suspend fun pushToRemoteLocked(profileId: Int, blob: MobileProfileSettingsBlob, userId: String) {
         val params = buildJsonObject {
             put("p_profile_id", profileId)
             put("p_platform", MOBILE_SYNC_PLATFORM)
@@ -233,6 +258,7 @@ object ProfileSettingsSync {
             putSyncOriginClientId()
         }
         SupabaseProvider.client.postgrest.rpc("sync_push_profile_settings_blob", params)
+        saveMarker(profileId, DocumentSyncMarker(syncedUserId = userId))
         log.d { "pushToRemoteLocked(profileId=$profileId) — success" }
     }
 

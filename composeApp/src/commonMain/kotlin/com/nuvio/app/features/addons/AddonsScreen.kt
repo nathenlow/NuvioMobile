@@ -151,6 +151,8 @@ private fun AddonsPageHeader(
                             AddonInstallModalState.Success(result.manifest.name)
                         }
 
+                        is AddAddonResult.ConfirmationRequired -> null
+
                         is AddAddonResult.TrackingConsentRequired -> {
                             AddonRepository.requestTrackingConsent(result.manifest)
                             null
@@ -211,6 +213,7 @@ private fun AddonsPageHeader(
                             AddonInstallModalState.Success(result.manifest.name)
                         }
 
+                        is AddAddonResult.ConfirmationRequired,
                         is AddAddonResult.TrackingConsentRequired -> null
 
                         is AddAddonResult.Error -> AddonInstallModalState.Error(result.message)
@@ -218,6 +221,33 @@ private fun AddonsPageHeader(
                 }
             },
             onDismiss = AddonRepository::dismissTrackingConsent,
+        )
+    }
+
+    val linkedAddon by AddonRepository.pendingLinkInstall.collectAsStateWithLifecycle()
+    linkedAddon?.let { manifest ->
+        NuvioStatusModal(
+            title = stringResource(Res.string.addons_link_install_title),
+            message = stringResource(
+                Res.string.addons_link_install_message,
+                manifest.name,
+                manifest.transportUrl.hostForLogs(),
+            ),
+            isVisible = true,
+            confirmText = stringResource(Res.string.action_install),
+            dismissText = stringResource(Res.string.action_cancel),
+            onConfirm = {
+                installModalState = AddonInstallModalState.Checking
+                coroutineScope.launch {
+                    installModalState = when (val result = AddonRepository.installFromLink(manifest)) {
+                        is AddAddonResult.Success -> AddonInstallModalState.Success(result.manifest.name)
+                        is AddAddonResult.Error -> AddonInstallModalState.Error(result.message)
+                        is AddAddonResult.ConfirmationRequired,
+                        is AddAddonResult.TrackingConsentRequired -> null
+                    }
+                }
+            },
+            onDismiss = AddonRepository::dismissLinkInstall,
         )
     }
 

@@ -30,12 +30,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 private const val PROVIDER_CREDENTIAL_PUSH_DEBOUNCE_MS = 500L
+private const val CREDENTIALS_MARKER = "credentials_sync_marker"
 
 private data class ProviderCredentialScope(
     val userId: String,
@@ -94,8 +96,18 @@ object ProviderCredentialSync {
             val localSnapshot = currentSnapshot(profileId)
             val rows = pullRows(profileId)
             requireCurrentScope(credentialScope)
-            val remoteSnapshot = localSnapshot.mergeRemote(rows)
-            val applied = remoteSnapshot != localSnapshot
+            val marker = loadMarker(credentialScope)
+            // A key entered while the answer was on its way is newer than the answer.
+            val current = currentSnapshot(profileId)
+            val kept = marker.keptOver(rows, current) + current.changedSince(localSnapshot)
+            val remoteSnapshot = current.mergeRemote(rows, kept)
+            if (remoteSnapshot != current.mergeRemote(rows)) {
+                saveMarker(credentialScope, marker.copy(unsent = kept))
+                pushSnapshot(remoteSnapshot)
+                requireCurrentScope(credentialScope)
+            }
+            saveMarker(credentialScope, CredentialSyncMarker(credentialScope.userId, pulled = true))
+            val applied = remoteSnapshot != current
             if (applied) {
                 isApplyingRemote = true
                 try {
@@ -268,8 +280,14 @@ object ProviderCredentialSync {
             }
             if (baseline == snapshot) return@withLock
 
+            val marker = loadMarker(credentialScope)
+            val unsent = marker.copy(unsent = marker.unsent + snapshot.changedSince(baseline))
+            saveMarker(credentialScope, unsent)
+            // Every credential goes up, so the account's have to be known here first. The next sync sends these.
+            if (!marker.pulled) return@withLock
             try {
                 pushSnapshot(snapshot)
+                saveMarker(credentialScope, marker.copy(unsent = emptySet()))
                 synchronized(stateLock) {
                     baselineSnapshots[credentialScope] = snapshot
                 }
@@ -281,6 +299,16 @@ object ProviderCredentialSync {
             }
         }
     }
+
+    private fun loadMarker(scope: ProviderCredentialScope): CredentialSyncMarker =
+        CredentialSyncMarker.decode(SyncMarkerStorage.load(CREDENTIALS_MARKER, scope.profileId)).forUser(scope.userId)
+
+    private fun saveMarker(scope: ProviderCredentialScope, marker: CredentialSyncMarker) =
+        SyncMarkerStorage.save(
+            CREDENTIALS_MARKER,
+            scope.profileId,
+            Json.encodeToString(CredentialSyncMarker.serializer(), marker),
+        )
 
     private fun currentScope(profileId: Int): ProviderCredentialScope? {
         val state = AuthRepository.state.value as? AuthState.Authenticated ?: return null

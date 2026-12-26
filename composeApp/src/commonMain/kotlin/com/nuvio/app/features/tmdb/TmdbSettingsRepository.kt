@@ -37,6 +37,9 @@ object TmdbSettingsRepository {
         loadFromDisk()
     }
 
+    /** Called after the stored settings were removed, so that what is left are the defaults. */
+    fun clearLocalState() = loadFromDisk()
+
     fun snapshot(): TmdbSettings {
         ensureLoaded()
         return _uiState.value
