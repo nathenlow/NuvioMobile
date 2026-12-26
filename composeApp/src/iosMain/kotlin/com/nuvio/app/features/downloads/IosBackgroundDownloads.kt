@@ -61,7 +61,6 @@ private const val SESSION_IDENTIFIER = "com.nuvio.app.downloads"
 private const val REQUEST_TIMEOUT_SECONDS = 60.0
 private const val RESOURCE_TIMEOUT_SECONDS = 7.0 * 24.0 * 60.0 * 60.0
 private const val PROGRESS_MIN_INTERVAL_SECONDS = 0.5
-private const val PROGRESS_MIN_BYTE_DELTA = 512L * 1024L
 
 internal class IosDownloadCallbacks(
     val onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
@@ -178,6 +177,8 @@ internal object IosBackgroundDownloads {
             scope.launch {
                 runCatching { DownloadSubtitles.prepare(request.item, videoUri) }
                 runCatching { DownloadArtwork.prepare(request.item, videoUri) }
+                // The video may have finished first, with the library already showing it.
+                DownloadsRepository.onArtworkSaved()
             }
         }
 
@@ -597,8 +598,7 @@ internal object IosBackgroundDownloads {
 
 @OptIn(ExperimentalForeignApi::class)
 private class IosDownloadSessionDelegate : NSObject(), NSURLSessionDownloadDelegateProtocol {
-    // Only the delegate queue, which is serial, touches these.
-    private val lastReportedBytes = mutableMapOf<String, Long>()
+    // Only the delegate queue, which is serial, touches this.
     private val lastReportedAt = mutableMapOf<String, Double>()
 
     override fun URLSession(
@@ -613,15 +613,14 @@ private class IosDownloadSessionDelegate : NSObject(), NSURLSessionDownloadDeleg
         val now = NSDate().timeIntervalSince1970
         val total = totalBytesExpectedToWrite.takeIf { it > 0L }
         val reachedEnd = total != null && totalBytesWritten >= total
-        val previousBytes = lastReportedBytes[fileName]
+        val previousAt = lastReportedAt[fileName]
+        // A clock that went backwards does not hold reports back.
         if (
-            previousBytes != null && !reachedEnd &&
-            totalBytesWritten - previousBytes < PROGRESS_MIN_BYTE_DELTA &&
-            now - (lastReportedAt[fileName] ?: 0.0) < PROGRESS_MIN_INTERVAL_SECONDS
+            previousAt != null && !reachedEnd &&
+            now >= previousAt && now - previousAt < PROGRESS_MIN_INTERVAL_SECONDS
         ) {
             return
         }
-        lastReportedBytes[fileName] = totalBytesWritten
         lastReportedAt[fileName] = now
         handlers.onProgress(totalBytesWritten, total)
         IosBackgroundDownloads.reportProgressNotification(fileName, totalBytesWritten, total)
@@ -633,7 +632,6 @@ private class IosDownloadSessionDelegate : NSObject(), NSURLSessionDownloadDeleg
         didFinishDownloadingToURL: NSURL,
     ) {
         val fileName = downloadTask.taskDescription ?: return
-        lastReportedBytes.remove(fileName)
         lastReportedAt.remove(fileName)
         val status = (downloadTask.response as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 200
         if (status !in 200..299) {

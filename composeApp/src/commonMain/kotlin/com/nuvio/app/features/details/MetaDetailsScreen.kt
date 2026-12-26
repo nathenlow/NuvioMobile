@@ -103,6 +103,7 @@ import com.nuvio.app.core.ui.PosterZoomAnchorHolder
 import com.nuvio.app.core.ui.PosterZoomOverlayAction
 import com.nuvio.app.core.ui.ScreenActivityEffect
 import com.nuvio.app.core.ui.TrackingListPickerDialog
+import com.nuvio.app.core.ui.collectMappedAsState
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
 import com.nuvio.app.core.ui.rememberHeroStretchState
@@ -115,7 +116,6 @@ import com.nuvio.app.features.details.components.DetailActions
 import com.nuvio.app.features.details.components.LocalDetailBulkDownloadAction
 import com.nuvio.app.features.downloads.BulkDownloadRequest
 import com.nuvio.app.features.downloads.DownloadItem
-import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.details.components.LocalDownloadedEpisodeKeys
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.features.downloads.DownloadsRepository
@@ -295,15 +295,13 @@ fun MetaDetailsScreen(
     var selectedSeasonForActions by remember(type, id) { mutableStateOf<Int?>(null) }
     var showBulkDownloadSheet by remember(type, id) { mutableStateOf(false) }
     var showBulkEpisodePicker by remember(type, id) { mutableStateOf(false) }
-    val downloadsState by remember {
+    val completedDownloads by remember {
         DownloadsRepository.ensureLoaded()
         DownloadsRepository.uiState
-    }.collectAsStateWithLifecycle()
+    }.collectMappedAsState { it.completedItems }
     val downloadTitleId = displayedMeta?.id ?: id
-    val completedTitleDownloads = remember(downloadsState.items, downloadTitleId) {
-        downloadsState.items.filter {
-            it.parentMetaId == downloadTitleId && it.status == DownloadStatus.Completed
-        }
+    val completedTitleDownloads = remember(completedDownloads, downloadTitleId) {
+        completedDownloads.filter { it.parentMetaId == downloadTitleId }
     }
     val downloadedEpisodeKeys = remember(completedTitleDownloads) {
         completedTitleDownloads.mapNotNull { item ->
@@ -319,8 +317,8 @@ fun MetaDetailsScreen(
     var pendingDownloadDelete by remember(type, id) { mutableStateOf<DownloadItem?>(null) }
     var pendingSeriesDownloadDelete by remember(type, id) { mutableStateOf(false) }
     var pendingWatchedDownloadDelete by remember(type, id) { mutableStateOf(false) }
-    val watchedTitleDownloads = remember(downloadsState.items, downloadTitleId, watchProgressUiState, watchedUiState.watchedKeys) {
-        downloadsState.items.watchedDownloadsOf(downloadTitleId, watchProgressUiState)
+    val watchedTitleDownloads = remember(completedDownloads, downloadTitleId, watchProgressUiState, watchedUiState.watchedKeys) {
+        completedDownloads.watchedDownloadsOf(downloadTitleId, watchProgressUiState)
     }
     val bulkDownloadAvailable = onOpenBulkDownload != null &&
         displayedMeta?.videos?.any { it.season != null && it.episode != null } == true

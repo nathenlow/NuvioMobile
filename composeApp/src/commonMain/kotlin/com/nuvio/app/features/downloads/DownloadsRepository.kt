@@ -579,6 +579,11 @@ object DownloadsRepository {
         }
     }
 
+    /** Pictures were saved outside [backfillArtwork]: screens showing them read them again. */
+    internal fun onArtworkSaved() {
+        _uiState.update { it.copy(artworkRevision = it.artworkRevision + 1) }
+    }
+
     private val storageScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var storageJob: Job? = null
 
@@ -973,7 +978,7 @@ object DownloadsRepository {
         val handle = DownloadsPlatformDownloader.start(
             request = request,
             onProgress = { downloadedBytes, totalBytes ->
-                mutateItem(item.id) { current ->
+                mutateItem(item.id, progressOnly = true) { current ->
                     if (current.status != DownloadStatus.Downloading) {
                         current
                     } else {
@@ -1074,7 +1079,12 @@ object DownloadsRepository {
         NuvioToastController.show(message)
     }
 
-    private fun mutateItem(downloadId: String, transform: (DownloadItem) -> DownloadItem) {
+    /** With [progressOnly] the change is shown right away but saved only every few seconds. */
+    private fun mutateItem(
+        downloadId: String,
+        progressOnly: Boolean = false,
+        transform: (DownloadItem) -> DownloadItem,
+    ) {
         var changed = false
         val updated = _uiState.value.items.map { item ->
             if (item.id == downloadId) {
@@ -1087,7 +1097,7 @@ object DownloadsRepository {
 
         if (changed) {
             publish(updated)
-            persist()
+            if (!progressOnly || progressSaves.isDue(DownloadsClock.nowEpochMs())) persist()
         }
     }
 
@@ -1137,7 +1147,10 @@ object DownloadsRepository {
         }
     }
 
+    private val progressSaves = ProgressSaveThrottle()
+
     private fun persist() {
+        progressSaves.onSaved(DownloadsClock.nowEpochMs())
         // A show's saved episode list goes with its last download.
         val titlesWithDownloads = _uiState.value.items.mapTo(hashSetOf()) { it.parentMetaId }
         episodeSnapshots = episodeSnapshots.filterKeys { it in titlesWithDownloads }

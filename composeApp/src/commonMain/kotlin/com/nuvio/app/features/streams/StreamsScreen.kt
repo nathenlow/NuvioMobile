@@ -68,6 +68,7 @@ import com.nuvio.app.core.ui.NuvioBottomSheetDivider
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.backdropControlColor
+import com.nuvio.app.core.ui.collectMappedAsState
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.featherArtwork
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
@@ -78,6 +79,7 @@ import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.DownloadsUiState
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -168,11 +170,10 @@ fun StreamsScreen(
     remember {
         DownloadsRepository.ensureLoaded()
     }
-    val downloadsUiState by DownloadsRepository.uiState.collectAsStateWithLifecycle()
-    val downloadedItem = remember(downloadsUiState.items, videoId, seasonNumber, episodeNumber) {
-        downloadsUiState.items.firstOrNull { item ->
-            item.status != DownloadStatus.Failed &&
-                item.videoId == videoId &&
+    val downloads by DownloadsRepository.uiState.collectMappedAsState { it.itemsForStreamMatching() }
+    val downloadedItem = remember(downloads, videoId, seasonNumber, episodeNumber) {
+        downloads.firstOrNull { item ->
+            item.videoId == videoId &&
                 item.seasonNumber == seasonNumber &&
                 item.episodeNumber == episodeNumber
         }
@@ -1311,6 +1312,19 @@ internal fun rememberDownloadedFileStream(item: DownloadItem?): StreamItem? {
         }
     }
 }
+
+/**
+ * The downloads a stream list can point at: all but failed ones. Running ones come without their
+ * progress, which the lists do not show, so that a progress report changes nothing here.
+ */
+internal fun DownloadsUiState.itemsForStreamMatching(): List<DownloadItem> =
+    items.filter { it.status != DownloadStatus.Failed }.map { item ->
+        if (item.status == DownloadStatus.Downloading) {
+            item.copy(downloadedBytes = 0L, totalBytes = null, updatedAtEpochMs = 0L)
+        } else {
+            item
+        }
+    }
 
 /** True when this stream is the one [item] was downloaded from. */
 internal fun StreamItem.matchesDownload(item: DownloadItem): Boolean {

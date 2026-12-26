@@ -3,8 +3,7 @@ package com.nuvio.app.features.player
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nuvio.app.features.downloads.DownloadStatus
+import com.nuvio.app.core.ui.collectMappedAsState
 import com.nuvio.app.features.details.MetaDetailsUiState
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.downloads.DownloadsRepository
@@ -12,6 +11,7 @@ import com.nuvio.app.features.p2p.P2pConsentDialog
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamsUiState
+import com.nuvio.app.features.streams.itemsForStreamMatching
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 
 @Composable
@@ -187,11 +187,10 @@ internal fun PlayerScreenModalHosts(
         onDismiss = onVideoSettingsModalDismissed,
     )
 
-    val downloadsUiState by DownloadsRepository.uiState.collectAsStateWithLifecycle()
-    val downloadedItem = remember(downloadsUiState.items, parentMetaId, activeSeasonNumber, activeEpisodeNumber) {
-        downloadsUiState.items.firstOrNull { item ->
-            item.status != DownloadStatus.Failed &&
-                item.parentMetaId.trim() == parentMetaId.trim() &&
+    val downloads by DownloadsRepository.uiState.collectMappedAsState { it.itemsForStreamMatching() }
+    val downloadedItem = remember(downloads, parentMetaId, activeSeasonNumber, activeEpisodeNumber) {
+        downloads.firstOrNull { item ->
+            item.parentMetaId.trim() == parentMetaId.trim() &&
                 item.seasonNumber == activeSeasonNumber &&
                 item.episodeNumber == activeEpisodeNumber
         }

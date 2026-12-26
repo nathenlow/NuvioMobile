@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
@@ -115,10 +117,14 @@ object CatalogRepository {
         shownLimit.value = LIBRARY_GRID_PAGE_SIZE
         activeJob = scope.launch {
             DownloadsRepository.ensureLoaded()
-            combine(DownloadsRepository.uiState, shownLimit, ::Pair).collect { (state, limit) ->
+            // Running downloads report progress every second; only finished ones and their pictures show here.
+            val downloads = DownloadsRepository.uiState
+                .map { it.completedItems to it.artworkRevision }
+                .distinctUntilChanged()
+            combine(downloads, shownLimit, ::Pair).collect { (shown, limit) ->
                 if (activeRequest != request) return@collect
                 val wantSeries = target.contentType.equals("series", ignoreCase = true)
-                val all = state.items.toDownloadedTitles().filter { it.isSeries == wantSeries }
+                val all = shown.first.toDownloadedTitles().filter { it.isSeries == wantSeries }
                 _uiState.value = CatalogUiState(
                     items = all.take(limit).map { it.toMetaPreview() },
                     isLoading = false,

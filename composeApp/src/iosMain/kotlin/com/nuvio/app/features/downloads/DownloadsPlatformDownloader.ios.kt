@@ -62,7 +62,6 @@ private const val DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 60.0
 private const val TORRENT_DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 5.0 * 60.0
 private const val DOWNLOAD_RESOURCE_TIMEOUT_SECONDS = 24.0 * 60.0 * 60.0
 private const val PROGRESS_MIN_INTERVAL_SECONDS = 0.5
-private const val PROGRESS_MIN_BYTE_DELTA = 512L * 1024L
 
 private val backgroundSessionCompletionHandlers = mutableMapOf<String, () -> Unit>()
 
@@ -382,8 +381,7 @@ internal class IosDownloadDelegate(
     private var startingBytesForResponse = 0L
     private var bytesWrittenForResponse = 0L
     private var totalBytesForResponse: Long? = null
-    private var lastProgressBytes = -1L
-    private var lastProgressTimestampSeconds = 0.0
+    private var lastProgressTimestampSeconds: Double? = null
 
     suspend fun awaitCompletion(): IosDownloadResult = completion.await()
 
@@ -513,20 +511,19 @@ internal class IosDownloadDelegate(
     ) {
         val normalizedDownloadedBytes = downloadedBytes.coerceAtLeast(0L)
         val now = NSDate().timeIntervalSince1970
-        val byteDelta = normalizedDownloadedBytes - lastProgressBytes
-        val timeDelta = now - lastProgressTimestampSeconds
+        val previous = lastProgressTimestampSeconds
         val reachedEnd = totalBytes != null && normalizedDownloadedBytes >= totalBytes
 
+        // A clock that went backwards does not hold reports back.
         if (
-            lastProgressBytes >= 0L &&
+            previous != null &&
             !reachedEnd &&
-            byteDelta < PROGRESS_MIN_BYTE_DELTA &&
-            timeDelta < PROGRESS_MIN_INTERVAL_SECONDS
+            now >= previous &&
+            now - previous < PROGRESS_MIN_INTERVAL_SECONDS
         ) {
             return
         }
 
-        lastProgressBytes = normalizedDownloadedBytes
         lastProgressTimestampSeconds = now
         onProgress(normalizedDownloadedBytes, totalBytes)
     }

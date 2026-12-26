@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.ScreenActivityEffect
+import com.nuvio.app.core.ui.collectMappedAsState
 import com.nuvio.app.core.i18n.localizedByteUnit
 import com.nuvio.app.core.network.NetworkCondition
 import com.nuvio.app.core.network.NetworkStatusRepository
@@ -162,12 +163,12 @@ fun LibraryScreen(
         ServerRepository.uiState
     }.collectAsStateWithLifecycle()
     val hasServers = serversUiState.connections.any { it.enabled }
-    val downloadsUiState by remember {
+    val downloads by remember {
         DownloadsRepository.ensureLoaded()
         DownloadsRepository.uiState
-    }.collectAsStateWithLifecycle()
-    val downloadedTitles = remember(downloadsUiState.items, downloadsUiState.artworkRevision) {
-        downloadsUiState.items.toDownloadedTitles()
+    }.collectMappedAsState { it.completedItems to it.artworkRevision }
+    val downloadedTitles = remember(downloads) {
+        downloads.first.toDownloadedTitles()
     }
     // The watch history is the Nuvio account's, so its pill only shows with the Nuvio library.
     val showHistory = uiState.sourceMode == LibrarySourceMode.LOCAL
