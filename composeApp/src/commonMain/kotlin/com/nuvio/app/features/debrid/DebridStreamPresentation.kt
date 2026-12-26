@@ -1,10 +1,11 @@
 package com.nuvio.app.features.debrid
 
+import com.nuvio.app.core.text.containsAnyToken
+import com.nuvio.app.core.text.containsToken
 import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.StreamDebridCacheState
 import com.nuvio.app.features.streams.StreamItem
-import kotlinx.atomicfu.locks.SynchronizedObject
-import kotlinx.atomicfu.locks.synchronized
+import kotlin.concurrent.Volatile
 
 object DebridStreamPresentation {
     private val formatter = DebridStreamFormatter()
@@ -165,21 +166,22 @@ object DebridStreamPresentation {
 }
 
 internal object DebridStreamMetadata {
-    private val tokenRegexLock = SynchronizedObject()
-    private val tokenRegexCache = HashMap<String, Regex>()
-    private val dolbyVisionRegex = Regex("(^|[^a-z0-9])(dv|dovi|dolby[ ._-]?vision)([^a-z0-9]|\$)")
-    private val hdrRegex = Regex("(^|[^a-z0-9])(hdr|hdr10|hdr10plus|hdr10\\+|hlg)([^a-z0-9]|\$)")
+    private val dolbyVisionTokens = listOf(
+        "dv", "dovi", "dolbyvision", "dolby vision", "dolby.vision", "dolby_vision", "dolby-vision",
+    )
+    private val hdrTokens = listOf("hdr", "hdr10", "hdr10plus", "hdr10+", "hlg")
+    // Keeps IGNORE_CASE on lowercase text: it also matches letters such as "ſ" and "ı".
     private val releaseGroupRegex = Regex("-([a-z0-9][a-z0-9._]{1,24})($|\\.)", RegexOption.IGNORE_CASE)
     private val nonAlphanumericRegex = Regex("[^a-z0-9]")
     private val nonAlphanumericOrPlusRegex = Regex("[^a-z0-9+]")
     private val resolutionTokens = listOf(
-        resolutionRegex("2160p?", "4k", "uhd") to DebridStreamResolution.P2160,
-        resolutionRegex("1440p?", "2k") to DebridStreamResolution.P1440,
-        resolutionRegex("1080p?", "fhd") to DebridStreamResolution.P1080,
-        resolutionRegex("720p?", "hd") to DebridStreamResolution.P720,
-        resolutionRegex("576p?") to DebridStreamResolution.P576,
-        resolutionRegex("480p?", "sd") to DebridStreamResolution.P480,
-        resolutionRegex("360p?") to DebridStreamResolution.P360,
+        listOf("2160p", "2160", "4k", "uhd") to DebridStreamResolution.P2160,
+        listOf("1440p", "1440", "2k") to DebridStreamResolution.P1440,
+        listOf("1080p", "1080", "fhd") to DebridStreamResolution.P1080,
+        listOf("720p", "720", "hd") to DebridStreamResolution.P720,
+        listOf("576p", "576") to DebridStreamResolution.P576,
+        listOf("480p", "480", "sd") to DebridStreamResolution.P480,
+        listOf("360p", "360") to DebridStreamResolution.P360,
     )
 
     // Words release names use for each language besides its code. Short words that are common in
@@ -199,10 +201,14 @@ internal object DebridStreamMetadata {
         DebridStreamLanguage.KO to listOf("kor", "korean"),
         DebridStreamLanguage.ZH to listOf("chinese"),
     )
-    private val languageRegexes = DebridStreamLanguage.entries.map { language ->
-        language to languageRegex(listOf(language.code) + languageAliases[language].orEmpty())
+    private val languageTokens = DebridStreamLanguage.entries.map { language ->
+        language to (listOf(language.code) + languageAliases[language].orEmpty())
     }
     private val nonAlphanumericRunRegex = Regex("[^a-z0-9]+")
+
+    // The streams of one list nearly always share their titles.
+    @Volatile
+    private var lastTitleRegexes: TitleRegexes? = null
 
     fun effectivePreferences(settings: DebridSettings): DebridStreamPreferences {
         val default = DebridStreamPreferences()
@@ -296,7 +302,7 @@ internal object DebridStreamMetadata {
         val encode = streamEncode(parsed?.codec, searchText)
         val languages = parsed?.languages.orEmpty().mapNotNull { languageFor(it) }.ifEmpty {
             val languageText = languageSearchText(stream)
-            languageRegexes.filter { (_, regex) -> regex.containsMatchIn(languageText) }.map { it.first }
+            languageTokens.filter { (_, tokens) -> languageText.containsAnyToken(tokens) }.map { it.first }
         }
         val releaseGroup = parsed?.group?.takeIf { it.isNotBlank() } ?: releaseGroupFromText(searchText)
         return DebridStreamFacts(
@@ -323,12 +329,12 @@ internal object DebridStreamMetadata {
         values.firstNotNullOfOrNull { resolutionValue(it) } ?: DebridStreamResolution.UNKNOWN
 
     private fun resolutionValue(value: String?): DebridStreamResolution? {
-        val normalized = value?.lowercase().orEmpty()
-        return resolutionTokens.firstOrNull { (regex, _) -> regex.containsMatchIn(normalized) }?.second
+        val normalized = value?.lowercase() ?: return null
+        return resolutionTokens.firstOrNull { (tokens, _) -> normalized.containsAnyToken(tokens) }?.second
     }
 
     private fun streamQuality(parsedQuality: String?, searchText: String): DebridStreamQuality {
-        val text = listOfNotNull(parsedQuality, searchText).joinToString(" ").lowercase()
+        val text = textWithParsed(listOfNotNull(parsedQuality), searchText)
         return when {
             text.contains("remux") -> DebridStreamQuality.BLURAY_REMUX
             text.contains("blu-ray") || text.contains("bluray") || text.contains("bdrip") || text.contains("brrip") -> DebridStreamQuality.BLURAY
@@ -338,19 +344,19 @@ internal object DebridStreamMetadata {
             text.contains("hd-rip") || text.contains("hcrip") -> DebridStreamQuality.HD_RIP
             text.contains("dvdrip") -> DebridStreamQuality.DVDRIP
             text.contains("hdtv") -> DebridStreamQuality.HDTV
-            text.hasToken("cam") -> DebridStreamQuality.CAM
-            text.hasToken("ts") -> DebridStreamQuality.TS
-            text.hasToken("tc") -> DebridStreamQuality.TC
-            text.hasToken("scr") -> DebridStreamQuality.SCR
+            text.containsToken("cam") -> DebridStreamQuality.CAM
+            text.containsToken("ts") -> DebridStreamQuality.TS
+            text.containsToken("tc") -> DebridStreamQuality.TC
+            text.containsToken("scr") -> DebridStreamQuality.SCR
             else -> DebridStreamQuality.UNKNOWN
         }
     }
 
     private fun streamVisualTags(parsedHdr: List<String>, searchText: String): List<DebridStreamVisualTag> {
-        val text = (parsedHdr + searchText).joinToString(" ").lowercase()
+        val text = textWithParsed(parsedHdr, searchText)
         val tags = mutableListOf<DebridStreamVisualTag>()
-        val hasDv = parsedHdr.any { it.isDolbyVisionToken() } || dolbyVisionRegex.containsMatchIn(searchText)
-        val hasHdr = parsedHdr.any { it.isHdrToken() } || hdrRegex.containsMatchIn(searchText)
+        val hasDv = parsedHdr.any { it.isDolbyVisionToken() } || searchText.containsAnyToken(dolbyVisionTokens)
+        val hasHdr = parsedHdr.any { it.isHdrToken() } || searchText.containsAnyToken(hdrTokens)
         if (hasDv && hasHdr) tags += DebridStreamVisualTag.HDR_DV
         if (hasDv && !hasHdr) tags += DebridStreamVisualTag.DV_ONLY
         if (hasHdr && !hasDv) tags += DebridStreamVisualTag.HDR_ONLY
@@ -358,53 +364,53 @@ internal object DebridStreamMetadata {
         if (text.contains("hdr10")) tags += DebridStreamVisualTag.HDR10
         if (hasDv) tags += DebridStreamVisualTag.DV
         if (hasHdr) tags += DebridStreamVisualTag.HDR
-        if (text.hasToken("hlg")) tags += DebridStreamVisualTag.HLG
+        if (text.containsToken("hlg")) tags += DebridStreamVisualTag.HLG
         if (text.contains("10bit") || text.contains("10 bit")) tags += DebridStreamVisualTag.TEN_BIT
-        if (text.hasToken("3d")) tags += DebridStreamVisualTag.THREE_D
-        if (text.hasToken("imax")) tags += DebridStreamVisualTag.IMAX
-        if (text.hasToken("ai")) tags += DebridStreamVisualTag.AI
-        if (text.hasToken("sdr")) tags += DebridStreamVisualTag.SDR
+        if (text.containsToken("3d")) tags += DebridStreamVisualTag.THREE_D
+        if (text.containsToken("imax")) tags += DebridStreamVisualTag.IMAX
+        if (text.containsToken("ai")) tags += DebridStreamVisualTag.AI
+        if (text.containsToken("sdr")) tags += DebridStreamVisualTag.SDR
         if (text.contains("h-ou")) tags += DebridStreamVisualTag.H_OU
         if (text.contains("h-sbs")) tags += DebridStreamVisualTag.H_SBS
         return tags.distinct().ifEmpty { listOf(DebridStreamVisualTag.UNKNOWN) }
     }
 
     private fun streamAudioTags(parsedAudio: List<String>, searchText: String): List<DebridStreamAudioTag> {
-        val text = (parsedAudio + searchText).joinToString(" ").lowercase()
+        val text = textWithParsed(parsedAudio, searchText)
         val tags = mutableListOf<DebridStreamAudioTag>()
-        if (text.hasToken("atmos")) tags += DebridStreamAudioTag.ATMOS
+        if (text.containsToken("atmos")) tags += DebridStreamAudioTag.ATMOS
         if (text.contains("dd+") || text.contains("ddp") || text.contains("dolby digital plus")) tags += DebridStreamAudioTag.DD_PLUS
-        if (text.hasToken("dd") || text.contains("ac3") || text.contains("dolby digital")) tags += DebridStreamAudioTag.DD
+        if (text.containsToken("dd") || text.contains("ac3") || text.contains("dolby digital")) tags += DebridStreamAudioTag.DD
         if (text.contains("dts:x") || text.contains("dtsx")) tags += DebridStreamAudioTag.DTS_X
         if (text.contains("dts-hd ma") || text.contains("dtshd ma")) tags += DebridStreamAudioTag.DTS_HD_MA
         if (text.contains("dts-hd") || text.contains("dtshd")) tags += DebridStreamAudioTag.DTS_HD
         if (text.contains("dts-es") || text.contains("dtses")) tags += DebridStreamAudioTag.DTS_ES
-        if (text.hasToken("dts")) tags += DebridStreamAudioTag.DTS
+        if (text.containsToken("dts")) tags += DebridStreamAudioTag.DTS
         if (text.contains("truehd") || text.contains("true hd")) tags += DebridStreamAudioTag.TRUEHD
-        if (text.hasToken("opus")) tags += DebridStreamAudioTag.OPUS
-        if (text.hasToken("flac")) tags += DebridStreamAudioTag.FLAC
-        if (text.hasToken("aac")) tags += DebridStreamAudioTag.AAC
+        if (text.containsToken("opus")) tags += DebridStreamAudioTag.OPUS
+        if (text.containsToken("flac")) tags += DebridStreamAudioTag.FLAC
+        if (text.containsToken("aac")) tags += DebridStreamAudioTag.AAC
         return tags.distinct().ifEmpty { listOf(DebridStreamAudioTag.UNKNOWN) }
     }
 
     private fun streamAudioChannels(parsedChannels: List<String>, searchText: String): List<DebridStreamAudioChannel> {
-        val text = (parsedChannels + searchText).joinToString(" ").lowercase()
+        val text = textWithParsed(parsedChannels, searchText)
         val channels = mutableListOf<DebridStreamAudioChannel>()
-        if (text.hasToken("7.1")) channels += DebridStreamAudioChannel.CH_7_1
-        if (text.hasToken("6.1")) channels += DebridStreamAudioChannel.CH_6_1
-        if (text.hasToken("5.1") || text.hasToken("6ch")) channels += DebridStreamAudioChannel.CH_5_1
-        if (text.hasToken("2.0")) channels += DebridStreamAudioChannel.CH_2_0
+        if (text.containsToken("7.1")) channels += DebridStreamAudioChannel.CH_7_1
+        if (text.containsToken("6.1")) channels += DebridStreamAudioChannel.CH_6_1
+        if (text.containsToken("5.1") || text.containsToken("6ch")) channels += DebridStreamAudioChannel.CH_5_1
+        if (text.containsToken("2.0")) channels += DebridStreamAudioChannel.CH_2_0
         return channels.distinct().ifEmpty { listOf(DebridStreamAudioChannel.UNKNOWN) }
     }
 
     private fun streamEncode(parsedCodec: String?, searchText: String): DebridStreamEncode {
-        val text = listOfNotNull(parsedCodec, searchText).joinToString(" ").lowercase()
+        val text = textWithParsed(listOfNotNull(parsedCodec), searchText)
         return when {
-            text.hasToken("av1") -> DebridStreamEncode.AV1
-            text.hasToken("hevc") || text.hasToken("h265") || text.hasToken("x265") -> DebridStreamEncode.HEVC
-            text.hasToken("avc") || text.hasToken("h264") || text.hasToken("x264") -> DebridStreamEncode.AVC
-            text.hasToken("xvid") -> DebridStreamEncode.XVID
-            text.hasToken("divx") -> DebridStreamEncode.DIVX
+            text.containsToken("av1") -> DebridStreamEncode.AV1
+            text.containsToken("hevc") || text.containsToken("h265") || text.containsToken("x265") -> DebridStreamEncode.HEVC
+            text.containsToken("avc") || text.containsToken("h264") || text.containsToken("x264") -> DebridStreamEncode.AVC
+            text.containsToken("xvid") -> DebridStreamEncode.XVID
+            text.containsToken("divx") -> DebridStreamEncode.DIVX
             else -> DebridStreamEncode.UNKNOWN
         }
     }
@@ -433,21 +439,9 @@ internal object DebridStreamMetadata {
     private fun <T> rankAny(values: List<T>, preferred: List<T>): Int =
         values.minOfOrNull { rank(it, preferred) } ?: Int.MAX_VALUE
 
-    private fun resolutionRegex(vararg tokens: String): Regex =
-        Regex("(^|[^a-z0-9])(${tokens.joinToString("|")})([^a-z0-9]|\$)")
-
-    private fun languageRegex(tokens: List<String>): Regex =
-        Regex("(^|[^a-z0-9])(${tokens.joinToString("|") { Regex.escape(it) }})([^a-z0-9]|\$)")
-
-    /** The receiver must already be lowercase: every caller builds its text with lowercase(). */
-    private fun String.hasToken(token: String): Boolean {
-        val regex = synchronized(tokenRegexLock) {
-            tokenRegexCache.getOrPut(token) {
-                Regex("(^|[^a-z0-9])${Regex.escape(token.lowercase())}([^a-z0-9]|\$)")
-            }
-        }
-        return regex.containsMatchIn(this)
-    }
+    /** [searchText] is already lowercase, so without [parsed] values it is used as it is. */
+    private fun textWithParsed(parsed: List<String>, searchText: String): String =
+        if (parsed.isEmpty()) searchText else (parsed + searchText).joinToString(" ").lowercase()
 
     private fun String.isDolbyVisionToken(): Boolean {
         val normalized = lowercase().replace(nonAlphanumericRegex, "")
@@ -501,13 +495,21 @@ internal object DebridStreamMetadata {
     // first match per text is removed: a release name repeats the title only as a language word.
     private fun languageSearchText(stream: StreamItem): String {
         val resolve = stream.clientResolve
-        val titleRegexes = listOfNotNull(resolve?.stream?.raw?.parsed?.parsedTitle, resolve?.title)
-            .mapNotNull { titleRegex(it) }
-            .distinctBy { it.pattern }
-            .sortedByDescending { it.pattern.length }
+        val titleRegexes = titleRegexesFor(listOfNotNull(resolve?.stream?.raw?.parsed?.parsedTitle, resolve?.title))
         return streamTexts(stream).joinToString(" ") { text ->
             titleRegexes.fold(text.lowercase()) { remaining, regex -> regex.replaceFirst(remaining, " ") }
         }
+    }
+
+    private fun titleRegexesFor(titles: List<String>): List<Regex> {
+        if (titles.isEmpty()) return emptyList()
+        lastTitleRegexes?.let { last -> if (last.titles == titles) return last.regexes }
+        val regexes = titles
+            .mapNotNull { titleRegex(it) }
+            .distinctBy { it.pattern }
+            .sortedByDescending { it.pattern.length }
+        lastTitleRegexes = TitleRegexes(titles, regexes)
+        return regexes
     }
 
     private fun titleRegex(title: String): Regex? {
@@ -515,6 +517,8 @@ internal object DebridStreamMetadata {
         if (words.isEmpty()) return null
         return Regex("(^|[^a-z0-9])${words.joinToString("[^a-z0-9]+")}(?=[^a-z0-9]|\$)")
     }
+
+    private class TitleRegexes(val titles: List<String>, val regexes: List<Regex>)
 }
 
 internal data class DebridStreamFacts(

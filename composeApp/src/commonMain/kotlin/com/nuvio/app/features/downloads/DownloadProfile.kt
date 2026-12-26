@@ -1,5 +1,6 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.core.text.containsToken
 import com.nuvio.app.features.streams.StreamBadgeMatcher
 import com.nuvio.app.features.streams.StreamDebridCacheState
 import com.nuvio.app.features.streams.StreamItem
@@ -116,18 +117,31 @@ internal fun StreamItem.fileSizeBytes(): Long? =
 internal fun StreamItem.searchableText(): String =
     StreamBadgeMatcher.badgeMatchCandidates(this).joinToString(" | ").lowercase()
 
-private fun wordPattern(word: String) = Regex("(?<![a-z0-9])${Regex.escape(word)}(?![a-z0-9])")
+/**
+ * One [stream] while conditions are tried on it. What is slow to read is read on first use and kept,
+ * since the rules of a profile ask for the same things again and again.
+ */
+internal class StreamReader(val stream: StreamItem, title: TitleReader?) {
+    val text: String by lazy(LazyThreadSafetyMode.NONE) { stream.searchableText() }
+    val height: Int? by lazy(LazyThreadSafetyMode.NONE) { stream.resolutionHeight() }
+    val audioLanguages: AudioLanguages by lazy(LazyThreadSafetyMode.NONE) { readAudioLanguages(stream, text, title) }
+    val saysEmbeddedSubtitle: Boolean by lazy(LazyThreadSafetyMode.NONE) { textSaysEmbeddedSubtitle(text) }
+}
 
 private const val BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0
 
 // ---- Matching ---------------------------------------------------------------------------------
 
-internal fun ProfileCondition.matches(stream: StreamItem, preferredHeight: Int, title: ProfileTitle? = null): Boolean {
+internal fun ProfileCondition.matches(stream: StreamItem, preferredHeight: Int, title: ProfileTitle? = null): Boolean =
+    matches(StreamReader(stream, title?.let(::TitleReader)), preferredHeight)
+
+private fun ProfileCondition.matches(reader: StreamReader, preferredHeight: Int): Boolean {
+    val stream = reader.stream
     val result = when (type) {
         ProfileConditionType.Cached -> stream.isCachedForDownload() == cached
         ProfileConditionType.Source -> sources.isNotEmpty() && stream.profileSource() in sources
         ProfileConditionType.Resolution -> {
-            val height = stream.resolutionHeight()
+            val height = reader.height
             fun resolve(value: Int) = if (value > 0) value else preferredHeight
             if (height == null) {
                 false
@@ -145,33 +159,32 @@ internal fun ProfileCondition.matches(stream: StreamItem, preferredHeight: Int, 
         ProfileConditionType.Language -> {
             // With the original language unknown, neither "is" nor "is not" matches, so an exclusion
             // built on it cannot remove every stream.
-            val chosen = values.isNotEmpty() && (stream.matchesAudioLanguages(values, title) ?: return false)
+            val chosen = values.isNotEmpty() && (reader.audioLanguages.matches(values) ?: return false)
             // Words typed in an older version of this condition still count.
             val words = text.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
             val reported = stream.clientResolve?.stream?.raw?.parsed?.languages.orEmpty().map { it.lowercase() }
-            val haystack = stream.searchableText()
             chosen || words.any { word ->
-                reported.any { it == word || it.startsWith(word) } || wordPattern(word).containsMatchIn(haystack)
+                reported.any { it == word || it.startsWith(word) } || reader.text.containsToken(word)
             }
         }
         ProfileConditionType.Quality, ProfileConditionType.Codec, ProfileConditionType.Hdr,
         ProfileConditionType.BitDepth, ProfileConditionType.Audio, ProfileConditionType.Edition ->
-            ProfileTags.matchesAny(type, values, stream.searchableText())
-        ProfileConditionType.EmbeddedSubtitle -> stream.saysEmbeddedSubtitle()
+            ProfileTags.matchesAny(type, values, reader.text)
+        ProfileConditionType.EmbeddedSubtitle -> reader.saysEmbeddedSubtitle
         ProfileConditionType.Size -> {
             val gb = stream.fileSizeBytes()?.div(BYTES_PER_GB)
             gb != null && (minGb == null || gb >= minGb) && (maxGb == null || gb <= maxGb)
         }
         ProfileConditionType.Text -> {
             val words = text.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-            words.isNotEmpty() && stream.searchableText().let { haystack -> words.any { it in haystack } }
+            words.any { it in reader.text }
         }
     }
     return result != negate
 }
 
-private fun List<ProfileCondition>.allMatch(stream: StreamItem, preferredHeight: Int, title: ProfileTitle?): Boolean =
-    isNotEmpty() && all { it.matches(stream, preferredHeight, title) }
+private fun List<ProfileCondition>.allMatch(reader: StreamReader, preferredHeight: Int): Boolean =
+    isNotEmpty() && all { it.matches(reader, preferredHeight) }
 
 /** Whether any rule or exclusion needs the title's original language. */
 internal fun DownloadProfile.usesOriginalAudio(): Boolean =
@@ -185,8 +198,10 @@ internal fun DownloadProfile.applyExclusions(
     title: ProfileTitle? = null,
 ): List<StreamItem> {
     if (exclusions.isEmpty()) return candidates
+    val titleReader = title?.let(::TitleReader)
     return candidates.filterNot { stream ->
-        exclusions.any { it.conditions.allMatch(stream, preferredHeight, title) }
+        val reader = StreamReader(stream, titleReader)
+        exclusions.any { it.conditions.allMatch(reader, preferredHeight) }
     }
 }
 
@@ -199,9 +214,11 @@ internal fun DownloadProfile.pickStream(
     preferredHeight: Int,
     title: ProfileTitle? = null,
 ): StreamItem? {
+    val titleReader = title?.let(::TitleReader)
+    val readers = candidates.map { StreamReader(it, titleReader) }
     for (rule in rules) {
         if (!rule.enabled) continue
-        val matches = candidates.filter { rule.conditions.allMatch(it, preferredHeight, title) }
+        val matches = readers.filter { rule.conditions.allMatch(it, preferredHeight) }.map { it.stream }
         if (matches.isEmpty()) continue
         return when (rule.pick) {
             ProfilePick.First -> matches.first()

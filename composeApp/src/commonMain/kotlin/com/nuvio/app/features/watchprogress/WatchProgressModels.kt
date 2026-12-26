@@ -180,6 +180,10 @@ data class WatchProgressUiState(
     val hiddenContentIds: Set<String> = emptySet(),
     val hasLoadedRemoteProgress: Boolean = false,
 ) {
+    private val entriesByVideoId: Map<String, List<WatchProgressEntry>> by lazy {
+        entries.groupBy(WatchProgressEntry::videoId)
+    }
+
     val byProgressKey: Map<String, WatchProgressEntry>
         get() = entries.newestByProgressKey()
 
@@ -203,7 +207,7 @@ data class WatchProgressUiState(
         parentMetaId: String? = null,
         seasonNumber: Int? = null,
         episodeNumber: Int? = null,
-    ): WatchProgressEntry? = entries.resolveProgressForVideo(
+    ): WatchProgressEntry? = entriesByVideoId[videoId]?.resolveProgressForVideo(
         videoId = videoId,
         parentMetaId = parentMetaId,
         seasonNumber = seasonNumber,

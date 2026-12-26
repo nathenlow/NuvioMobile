@@ -1,5 +1,6 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.core.text.containsAnyToken
 import com.nuvio.app.features.player.normalizeLanguageCode
 import com.nuvio.app.features.streams.StreamItem
 
@@ -11,7 +12,10 @@ internal data class ProfileTitle(val originalLanguage: String?, val name: String
 
 /** One language as release names write it: words and three letter codes, plus country flags. */
 private class ReleaseLanguage(val code: String, val words: String, val flags: List<String> = emptyList()) {
-    val regex = Regex("(?<![a-z0-9])(?:$words)(?![a-z0-9])")
+    private val tokens = words.split('|')
+
+    /** Whether the lowercase [text] names this language. */
+    fun isNamedIn(text: String): Boolean = text.containsAnyToken(tokens) || flags.any { it in text }
 }
 
 // Three letter codes that are also common words (tel, ben, tam, dan, nor, per, fin) are left out.
@@ -71,22 +75,25 @@ private val noSubtitle = token("(?:no|without)[ ._-]?$SUBS|hard[ ._-]?(?:coded[ 
 // Formatters such as AIOStreams list subtitle languages after a speech bubble: "[💬 🇬🇧]".
 private val subtitleList = Regex("(?:💬|📝)[^\\]\n|»]*")
 
-private fun String.namesLanguage(): Boolean =
-    releaseLanguages.any { language -> language.regex.containsMatchIn(this) || language.flags.any { it in this } }
+// Cheap checks that skip the slow patterns above. Every alternative of subtitlePhrases contains "sub",
+// and every one of noSubtitle contains "sub" or "hc".
+private fun String.mayHaveSubtitlePhrase() = "sub" in this
+private fun String.mayDenySubtitle() = "sub" in this || "hc" in this
+private fun String.mayHaveSubtitleList() = "💬" in this || "📝" in this
+
+private fun String.namesLanguage(): Boolean = releaseLanguages.any { it.isNamedIn(this) }
 
 // Fansub tags for "original audio with French or Spanish subtitles".
-private val originalWithSubtitles = token("vostfr|vose|subfrench")
+private val originalWithSubtitles = listOf("vostfr", "vose", "subfrench")
 
-private val originalAudio = token("original[ ._-]?audio")
-private val dualAudio = token("dual(?:[ ._-]?audio)?")
-private val multiAudio = token("multi(?:[ ._-]?audio)?")
+private val originalAudio =
+    listOf("original audio", "original.audio", "original_audio", "original-audio", "originalaudio")
 
-/** Removes the title, so "The French Dispatch" or "The Italian Job" do not read as a language. */
-private fun String.withoutTitle(title: String): String {
-    val words = title.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
-    if (words.isEmpty()) return this
-    return replace(Regex(words.joinToString("[^\\p{L}\\p{N}|]+") { Regex.escape(it) }), " ")
-}
+// "dual audio" and "dual-audio" already contain the token "dual".
+private val dualAudio = listOf("dual", "dualaudio")
+private val multiAudio = listOf("multi", "multiaudio")
+
+private val titleSeparators = Regex("[^\\p{L}\\p{N}]+")
 
 private fun baseLanguage(code: String?): String? {
     val base = normalizeLanguageCode(code)?.substringBefore('-') ?: return null
@@ -94,12 +101,29 @@ private fun baseLanguage(code: String?): String? {
     return if (base == "cn" || base == "yue" || base == "cmn") "zh" else base
 }
 
+/** What is read from a title, worked out once and shared by all the streams of a pick. */
+internal class TitleReader(title: ProfileTitle) {
+    val original: String? by lazy(LazyThreadSafetyMode.NONE) { baseLanguage(title.originalLanguage) }
+
+    private val pattern: Regex? by lazy(LazyThreadSafetyMode.NONE) {
+        title.name.lowercase().split(titleSeparators).filter { it.isNotEmpty() }
+            .takeIf { it.isNotEmpty() }
+            ?.let { words -> Regex(words.joinToString("[^\\p{L}\\p{N}|]+") { Regex.escape(it) }) }
+    }
+
+    /** Removes the title, so "The French Dispatch" or "The Italian Job" do not read as a language. */
+    fun removeFrom(text: String): String = pattern?.let { text.replace(it, " ") } ?: text
+}
+
 /** True when the stream's name or description says it carries subtitles inside the file. */
-internal fun StreamItem.saysEmbeddedSubtitle(): Boolean {
-    val text = searchableText()
-    if (noSubtitle.containsMatchIn(text)) return false
-    return subtitlePhrases.containsMatchIn(text) || originalWithSubtitles.containsMatchIn(text) ||
-        subtitleList.findAll(text).any { it.value.namesLanguage() }
+internal fun StreamItem.saysEmbeddedSubtitle(): Boolean = StreamReader(this, null).saysEmbeddedSubtitle
+
+/** [saysEmbeddedSubtitle] for a stream's searchable [text]. */
+internal fun textSaysEmbeddedSubtitle(text: String): Boolean {
+    if (text.mayDenySubtitle() && noSubtitle.containsMatchIn(text)) return false
+    return (text.mayHaveSubtitlePhrase() && subtitlePhrases.containsMatchIn(text)) ||
+        text.containsAnyToken(originalWithSubtitles) ||
+        (text.mayHaveSubtitleList() && subtitleList.findAll(text).any { it.value.namesLanguage() })
 }
 
 /** The audio language choice that stands for the language the title was made in. */
@@ -116,33 +140,52 @@ internal val audioLanguageCodes: List<String> = releaseLanguages.map { it.code }
  * [LANGUAGE_NOT_STATED]), judged from what it says about itself. Null when that cannot be told:
  * the original language was asked for and is unknown, and no other choice matched.
  */
-internal fun StreamItem.matchesAudioLanguages(choices: List<String>, title: ProfileTitle?): Boolean? {
-    val full = searchableText().let { if (title != null) it.withoutTitle(title.name) else it }
-    val saysOriginal = originalWithSubtitles.containsMatchIn(full) || originalAudio.containsMatchIn(full)
-    val text = full.replace(subtitleList, " ").replace(subtitlePhrases, " ")
-    val stated = buildSet {
-        releaseLanguages.forEach { language ->
-            if (language.regex.containsMatchIn(text) || language.flags.any { it in text }) add(language.code)
+internal fun StreamItem.matchesAudioLanguages(choices: List<String>, title: ProfileTitle?): Boolean? =
+    StreamReader(this, title?.let(::TitleReader)).audioLanguages.matches(choices)
+
+/** What a stream says about its audio languages, whichever of them are asked for. */
+internal class AudioLanguages(
+    private val stated: Set<String>,
+    private val multi: Boolean,
+    private val dual: Boolean,
+    private val saysOriginal: Boolean,
+    private val original: String?,
+) {
+    /** See [matchesAudioLanguages]. */
+    fun matches(choices: List<String>): Boolean? {
+        // Multi audio releases keep the original, and "dual audio" with one language named means that one
+        // plus the original.
+        val hasOriginal = original != null &&
+            (saysOriginal || original in stated || multi || (dual && stated.size < 2))
+        val notStated = stated.isEmpty() && !saysOriginal && !multi && !dual
+
+        val matched = choices.any { choice ->
+            when (choice) {
+                LANGUAGE_ORIGINAL -> hasOriginal
+                LANGUAGE_NOT_STATED -> notStated
+                else -> choice in stated
+            }
         }
-        clientResolve?.stream?.raw?.parsed?.languages.orEmpty()
+        return if (!matched && original == null && LANGUAGE_ORIGINAL in choices) null else matched
+    }
+}
+
+/** Reads the audio languages of [stream] from its [searchableText], given as [streamText]. */
+internal fun readAudioLanguages(stream: StreamItem, streamText: String, title: TitleReader?): AudioLanguages {
+    val full = title?.removeFrom(streamText) ?: streamText
+    val text = full
+        .let { if (it.mayHaveSubtitleList()) it.replace(subtitleList, " ") else it }
+        .let { if (it.mayHaveSubtitlePhrase()) it.replace(subtitlePhrases, " ") else it }
+    val stated = buildSet {
+        releaseLanguages.forEach { language -> if (language.isNamedIn(text)) add(language.code) }
+        stream.clientResolve?.stream?.raw?.parsed?.languages.orEmpty()
             .mapNotNullTo(this) { reported -> baseLanguage(reported)?.takeIf { it in audioLanguageCodes } }
     }
-    val multi = multiAudio.containsMatchIn(text)
-    val dual = dualAudio.containsMatchIn(text)
-    val original = baseLanguage(title?.originalLanguage)
-
-    // Multi audio releases keep the original, and "dual audio" with one language named means that one
-    // plus the original.
-    val hasOriginal = original != null &&
-        (saysOriginal || original in stated || multi || (dual && stated.size < 2))
-    val notStated = stated.isEmpty() && !saysOriginal && !multi && !dual
-
-    val matched = choices.any { choice ->
-        when (choice) {
-            LANGUAGE_ORIGINAL -> hasOriginal
-            LANGUAGE_NOT_STATED -> notStated
-            else -> choice in stated
-        }
-    }
-    return if (!matched && original == null && LANGUAGE_ORIGINAL in choices) null else matched
+    return AudioLanguages(
+        stated = stated,
+        multi = text.containsAnyToken(multiAudio),
+        dual = text.containsAnyToken(dualAudio),
+        saysOriginal = full.containsAnyToken(originalWithSubtitles) || full.containsAnyToken(originalAudio),
+        original = title?.original,
+    )
 }

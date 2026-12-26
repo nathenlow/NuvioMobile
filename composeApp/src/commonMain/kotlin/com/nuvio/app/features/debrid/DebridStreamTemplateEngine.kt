@@ -6,6 +6,8 @@ import kotlin.math.roundToLong
 internal data class DebridTemplateBytes(val value: Long)
 
 class DebridStreamTemplateEngine {
+    private val whitespaceRegex = Regex("\\s+")
+
     fun render(template: String, values: Map<String, Any?>): String {
         if (template.isEmpty()) return ""
         val out = StringBuilder()
@@ -352,7 +354,7 @@ class DebridStreamTemplateEngine {
         }
 
     private fun String.titleCased(): String =
-        split(Regex("\\s+"))
+        split(whitespaceRegex)
             .joinToString(" ") { word ->
                 if (word.isBlank()) {
                     word

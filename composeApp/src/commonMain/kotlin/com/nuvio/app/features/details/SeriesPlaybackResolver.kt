@@ -83,14 +83,15 @@ internal fun MetaDetails.nextReleasedEpisodeAfter(
     showUnairedNextUp: Boolean,
 ): MetaVideo? {
     val sortedEpisodes = sortedPlayableEpisodes()
+    val content = WatchingContentRef(type = type, id = id)
     val watchedVideoId = buildPlaybackVideoId(
-        content = WatchingContentRef(type = type, id = id),
+        content = content,
         seasonNumber = seasonNumber,
         episodeNumber = episodeNumber,
     )
     var watchedIndex = sortedEpisodes.indexOfFirst { episode ->
         buildPlaybackVideoId(
-            content = WatchingContentRef(type = type, id = id),
+            content = content,
             seasonNumber = episode.season,
             episodeNumber = episode.episode,
             fallbackVideoId = episode.id,
@@ -195,14 +196,20 @@ internal fun MetaDetails.seriesPrimaryAction(
     rewatchSeasonNumber: Int? = null,
     rewatchEpisodeNumber: Int? = null,
     rewatchMarkedAtEpochMs: Long = 0L,
-): SeriesPrimaryAction? =
-    decideSeriesPrimaryAction(
+): SeriesPrimaryAction? {
+    // Deliberately looser than the domain's own content match, which still decides: every record it
+    // accepts has the same trimmed id, whatever its type.
+    val contentId = content.id.trim()
+    val contentEntries = entries.filter { entry -> entry.parentMetaId.trim() == contentId }
+    val excludedSeasons: Set<Int> = contentEntries
+        .filter { entry -> entry.parentMetaId == content.id && entry.parentMetaType.equals(content.type, true) }
+        .flatMapTo(mutableSetOf()) { entry -> entry.excludedNextUpSeasons }
+    return decideSeriesPrimaryAction(
         content = content,
-        episodes = videos.filterNot { video ->
-            entries.any { entry -> entry.parentMetaId == content.id && entry.parentMetaType.equals(content.type, true) &&
-                video.season in entry.excludedNextUpSeasons }
-        }.map(MetaVideo::toDomainReleasedEpisode),
-        progressRecords = entries.map(WatchProgressEntry::toDomainProgressRecord),
+        episodes = videos
+            .filterNot { video -> video.season in excludedSeasons }
+            .map(MetaVideo::toDomainReleasedEpisode),
+        progressRecords = contentEntries.map(WatchProgressEntry::toDomainProgressRecord),
         watchedRecords = watchedItems.map(WatchedItem::toDomainWatchedRecord),
         todayIsoDate = todayIsoDate,
         preferFurthestEpisode = preferFurthestEpisode,
@@ -213,6 +220,7 @@ internal fun MetaDetails.seriesPrimaryAction(
         rewatchEpisodeNumber = rewatchEpisodeNumber,
         rewatchMarkedAtEpochMs = rewatchMarkedAtEpochMs,
     )?.toLegacySeriesPrimaryAction()
+}
 
 internal fun MetaVideo.playLabel(): String =
     playLabel(seasonNumber = season, episodeNumber = episode)
