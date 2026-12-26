@@ -39,7 +39,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -86,6 +85,19 @@ object PartyRepository {
     private var resumedAt: TimeMark? = null
     private val ignoredWaiting = mutableSetOf<String>()
     private var rejoining = false
+    private var clockJob: Job? = null
+    private var mediaJob: Job? = null
+
+    /** Media this host chose that the server has not taken yet. Snapshots with other media are older. */
+    private var pendingMedia: PartyMedia? = null
+
+    /** Goes up with every media change, so the answer to an earlier request cannot bring old media back. */
+    private var mediaGeneration = 0
+    private var confirmJob: Job? = null
+    private var confirmAgain = false
+
+    /** What the party played when the connection dropped, while it is down. */
+    private var playbackAtDisconnect: PartyPlayback? = null
 
     init {
         scope.launch {
@@ -101,7 +113,10 @@ object PartyRepository {
             AppForegroundMonitor.events()
                 .flowOn(Dispatchers.Main)
                 .filter { it == AppVisibility.Foreground }
-                .collect { refreshEnabled() }
+                .collect {
+                    if (_state.value.party != null) refineClock()
+                    refreshEnabled()
+                }
         }
     }
 
@@ -154,8 +169,7 @@ object PartyRepository {
     fun removeMember(memberId: String) {
         scope.launch {
             val party = _state.value.party ?: return@launch
-            val snapshot = runRemote { PartyApi.removeMember(party.id, deviceId(), memberId) } ?: return@launch
-            applySnapshot(snapshot)
+            sync { PartyApi.removeMember(party.id, deviceId(), memberId) }
         }
     }
 
@@ -164,9 +178,8 @@ object PartyRepository {
             val party = _state.value.party ?: return@launch
             if (!party.isHost || party.hostOnly == enabled) return@launch
             updateParty { it.copy(hostOnly = enabled) }
-            val snapshot = runRemote { PartyApi.setHostOnly(party.id, deviceId(), enabled) }
+            val snapshot = sync { PartyApi.setHostOnly(party.id, deviceId(), enabled) }
             if (snapshot?.party == null) updateParty { it.copy(hostOnly = party.hostOnly) }
-            snapshot?.let(::applySnapshot)
         }
     }
 
@@ -205,8 +218,27 @@ object PartyRepository {
                     .also { _playback.value = it }
             }
             persistJob?.cancel()
-            val snapshot = runRemote { PartyApi.update(party.id, deviceId(), media, next) }
-            snapshot?.let(::applySnapshot)
+            pendingMedia = media
+            mediaGeneration++
+            mediaJob?.cancel()
+            mediaJob = sessionScope?.launch { sendPendingMedia(media, next) }
+        }
+    }
+
+    private suspend fun sendPendingMedia(media: PartyMedia, playback: PartyPlayback?) {
+        var retryDelay = MEDIA_RETRY_FIRST
+        while (true) {
+            val party = _state.value.party ?: return
+            val latest = _playback.value?.takeIf { it.mediaKey == media.key } ?: playback
+            val snapshot = runRemote { PartyApi.update(party.id, deviceId(), media, latest) }
+            if (snapshot != null) {
+                pendingMedia = null
+                applySnapshot(snapshot, mediaGeneration)
+                if (_playback.value != latest) schedulePersist()
+                return
+            }
+            delay(retryDelay)
+            retryDelay = (retryDelay * 2).coerceAtMost(MEDIA_RETRY_LONGEST)
         }
     }
 
@@ -282,7 +314,7 @@ object PartyRepository {
             }.onFailure { log.w(it) { "Watch party channel failed" } }
         }
         session.launch { heartbeatLoop() }
-        session.launch { refineClock() }
+        refineClock()
         session.launch { coordinatorLoop() }
         PartyChat.start(PartyChatRoom(party.id, party.memberId, party.members))
     }
@@ -294,6 +326,12 @@ object PartyRepository {
         persistJob?.cancel()
         persistJob = null
         presenceJob = null
+        clockJob = null
+        mediaJob = null
+        confirmJob = null
+        confirmAgain = false
+        pendingMedia = null
+        playbackAtDisconnect = null
         channel?.close()
         channel = null
         localPresence = null
@@ -316,15 +354,25 @@ object PartyRepository {
 
     private suspend fun onConnection(connected: Boolean) {
         if (!connected) {
+            if (_state.value.party?.connected == true) playbackAtDisconnect = _playback.value
             updateParty { current -> current.copy(connected = false, presence = current.presence.filterKeys { it == current.memberId }) }
             return
         }
         updateParty { it.copy(connected = true) }
         val party = _state.value.party ?: return
+        // What a guest did alone while offline must not move the others.
+        val beforeDisconnect = playbackAtDisconnect
+        playbackAtDisconnect = null
+        val changedAlone = beforeDisconnect != null && !party.isHost && party.members.size > 1 &&
+            beforeDisconnect != _playback.value
+        if (changedAlone) _playback.value = beforeDisconnect
+        refineClock()
         val presence = encodePresence(ownPresence(party))
         runCatching { channel?.track(presence) }
         runCatching { channel?.send("status", presence) }
-        _playback.value?.let { current -> runCatching { channel?.send("state", encodePlayback(current)) } }
+        if (!changedAlone) {
+            _playback.value?.let { current -> runCatching { channel?.send("state", encodePlayback(current)) } }
+        }
         if (party.isHost && party.sharing) _sharedStream.value?.let { sendStream(it) }
         requestState(party)
         PartyChat.refresh()
@@ -342,26 +390,12 @@ object PartyRepository {
                 runCatching { channel?.send("state", encodePlayback(current)) }
             }
             "status" -> decode(payload, PartyPresence.serializer())?.let(::applyStatus)
-            "control" -> {
-                val hostOnly = (payload["host_only"] as? JsonPrimitive)?.booleanOrNull ?: return
-                if (party.hostOnly == hostOnly) return
-                updateParty { it.copy(hostOnly = hostOnly) }
-                if (!party.isHost) _events.tryEmit(PartyEvent.ControlChanged(hostOnly))
-            }
             "member_joined" -> refreshMembers(announceMemberId = payload.string("member_id"))
-            "member_left" -> onMemberLeft(
-                memberId = payload.string("member_id"),
-                reason = payload.string("reason"),
-                hostMemberId = payload.string("host_member_id"),
-            )
+            // Any member could send these, so they only say that there is something to ask the server.
+            "control", "member_left", "media" -> confirmWithServer()
             "ended" -> {
-                if (payload.string("reason") == "disabled") _enabled.value = false
-                finish(PartyEvent.Ended)
-            }
-            "media" -> {
-                val media = payload["media"]?.let { decode(it, PartyMedia.serializer()) } ?: return
-                val playback = payload["playback"]?.takeIf { it !is JsonNull }?.let { decode(it, PartyPlayback.serializer()) }
-                applyMedia(media, playback)
+                if (payload.string("reason") == "disabled") refreshEnabled()
+                confirmWithServer()
             }
             "stream" -> {
                 if (party.isHost || payload.string("member_id") != party.hostMemberId) return
@@ -403,37 +437,39 @@ object PartyRepository {
     private fun ownPresence(party: ActiveParty): PartyPresence =
         localPresence ?: PartyPresence(memberId = party.memberId)
 
-    private fun onMemberLeft(memberId: String?, reason: String?, hostMemberId: String?) {
-        val party = _state.value.party ?: return
-        if (memberId == null) return
-        if (memberId == party.memberId) {
-            if (reason == "removed") finish(PartyEvent.Removed) else rejoinOrFinish()
+    private fun confirmWithServer() {
+        if (confirmJob?.isActive == true) {
+            confirmAgain = true
             return
         }
-        val name = party.member(memberId)?.displayName
-        if (memberId == party.hostMemberId) _sharedStream.value = null
-        updateParty { current ->
-            current.copy(
-                members = current.members.filterNot { it.id == memberId },
-                presence = current.presence - memberId,
-                hostMemberId = hostMemberId ?: current.hostMemberId,
-            )
+        confirmJob = sessionScope?.launch {
+            do {
+                confirmAgain = false
+                val party = _state.value.party ?: return@launch
+                if (sync { PartyApi.heartbeat(party.id, deviceId()) } == null) {
+                    delay(CONFIRM_RETRY_DELAY)
+                    sync { PartyApi.heartbeat(party.id, deviceId()) }
+                }
+            } while (confirmAgain)
         }
-        ignoredWaiting.remove(memberId)
-        if (name != null) _events.tryEmit(PartyEvent.MemberLeft(name))
     }
 
     private suspend fun refreshMembers(announceMemberId: String?) {
         val party = _state.value.party ?: return
-        val snapshot = runRemote { PartyApi.heartbeat(party.id, deviceId()) } ?: return
-        applySnapshot(snapshot)
+        sync { PartyApi.heartbeat(party.id, deviceId()) } ?: return
         val name = _state.value.party?.member(announceMemberId)?.displayName
         if (announceMemberId != null && announceMemberId != party.memberId && name != null) {
             _events.tryEmit(PartyEvent.MemberJoined(name))
         }
     }
 
-    private fun applySnapshot(snapshot: PartySnapshot) {
+    /** Makes a request and applies its answer, unless the media changed while it was under way. */
+    private suspend fun sync(request: suspend () -> PartySnapshot): PartySnapshot? {
+        val generation = mediaGeneration
+        return runRemote(request)?.also { applySnapshot(it, generation) }
+    }
+
+    private fun applySnapshot(snapshot: PartySnapshot, generation: Int) {
         when (snapshot.error) {
             null -> Unit
             "not_member" -> {
@@ -447,6 +483,11 @@ object PartyRepository {
             else -> return
         }
         val info = snapshot.party ?: return
+        val before = _state.value.party ?: return
+        val left = before.members.filter { member ->
+            member.id != before.memberId && snapshot.members.none { it.id == member.id }
+        }
+        if (left.any { it.id == before.hostMemberId }) _sharedStream.value = null
         updateParty { current ->
             current.copy(
                 members = snapshot.members,
@@ -456,7 +497,15 @@ object PartyRepository {
                 presence = current.presence.filterKeys { key -> snapshot.members.any { it.id == key } },
             )
         }
-        if (info.media.key != _state.value.party?.media?.key) applyMedia(info.media, info.playback)
+        left.forEach { member ->
+            ignoredWaiting.remove(member.id)
+            _events.tryEmit(PartyEvent.MemberLeft(member.displayName))
+        }
+        if (before.hostOnly != info.hostOnly && !before.isHost) {
+            _events.tryEmit(PartyEvent.ControlChanged(info.hostOnly))
+        }
+        if (pendingMedia != null || generation != mediaGeneration) return
+        if (info.media.key != before.media.key) applyMedia(info.media, info.playback)
         info.playback?.let(::accept)
     }
 
@@ -465,6 +514,7 @@ object PartyRepository {
         val changed = media.key != party.media.key
         updateParty { it.copy(media = media) }
         if (changed) {
+            mediaGeneration++
             _playback.value = playback?.takeIf { it.mediaKey == null || it.mediaKey == media.key }
             if (_sharedStream.value?.mediaKey != media.key) _sharedStream.value = null
             ignoredWaiting.clear()
@@ -538,7 +588,8 @@ object PartyRepository {
             delay(PERSIST_DELAY)
             val party = _state.value.party ?: return@launch
             val playback = _playback.value ?: return@launch
-            runRemote { PartyApi.update(party.id, deviceId(), null, playback) }?.let { applySnapshot(it) }
+            if (pendingMedia != null || (!party.connected && !party.isHost)) return@launch
+            sync { PartyApi.update(party.id, deviceId(), null, playback) }
         }
     }
 
@@ -546,8 +597,7 @@ object PartyRepository {
         while (currentScopeActive()) {
             delay(HEARTBEAT_INTERVAL)
             val party = _state.value.party ?: return
-            val snapshot = runRemote { PartyApi.heartbeat(party.id, deviceId()) } ?: continue
-            applySnapshot(snapshot)
+            sync { PartyApi.heartbeat(party.id, deviceId()) }
         }
     }
 
@@ -558,11 +608,15 @@ object PartyRepository {
         if (!enabled) finish(PartyEvent.Ended)
     }
 
-    private suspend fun refineClock() {
-        repeat(CLOCK_SAMPLES) {
-            delay(CLOCK_SAMPLE_GAP)
-            val sentAt = clock.mark()
-            runCatching { PartyApi.clock() }.getOrNull()?.let { clock.addSample(it, sentAt) }
+    private fun refineClock() {
+        clockJob?.cancel()
+        clockJob = sessionScope?.launch {
+            clock.expectNewSamples()
+            repeat(CLOCK_SAMPLES) {
+                val sentAt = clock.mark()
+                runRemote { PartyApi.clock() }?.let { clock.addSample(it, sentAt) }
+                delay(CLOCK_SAMPLE_GAP)
+            }
         }
     }
 
@@ -603,11 +657,15 @@ object PartyRepository {
             try {
                 mutex.withLock {
                     if (_state.value.party?.id != party.id) return@withLock
-                    val snapshot = runRemote { PartyApi.join(party.code, identity()) }
-                    val rejoined = snapshot?.takeIf { it.error == null }?.toActiveParty()
+                    // Without an answer the party may still be running: the next heartbeat tries again.
+                    val snapshot = runRemote { PartyApi.join(party.code, identity()) } ?: return@withLock
+                    if (partyErrorOf(snapshot.error).let { it == PartyError.Network || it == PartyError.RateLimited }) {
+                        return@withLock
+                    }
+                    val rejoined = snapshot.takeIf { it.error == null }?.toActiveParty()
                     if (rejoined == null) {
                         stopSession()
-                        _events.tryEmit(if (snapshot?.error == "removed") PartyEvent.Removed else PartyEvent.Ended)
+                        _events.tryEmit(if (snapshot.error == "removed") PartyEvent.Removed else PartyEvent.Ended)
                         return@withLock
                     }
                     if (rejoined.memberId == party.memberId) {
@@ -699,6 +757,9 @@ object PartyRepository {
     private val COORDINATOR_TICK = 0.5.seconds
     private val RESUME_GRACE = 3.seconds
     private val WAIT_LIMIT = 15.seconds
+    private val CONFIRM_RETRY_DELAY = 2.seconds
+    private val MEDIA_RETRY_FIRST = 2.seconds
+    private val MEDIA_RETRY_LONGEST = 30.seconds
     private val CLOCK_SAMPLE_GAP = 0.4.seconds
     private const val CLOCK_SAMPLES = 4
 }

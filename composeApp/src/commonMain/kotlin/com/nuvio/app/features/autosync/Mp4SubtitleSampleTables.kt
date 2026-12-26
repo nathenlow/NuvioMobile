@@ -75,6 +75,9 @@ internal object Mp4SubtitleSampleTables {
     private const val HANDLER_clcp = 0x636C6370
     private const val HANDLER_subp = 0x73756270
 
+    /** Far more samples than any subtitle track has; a larger count is a damaged file. */
+    private const val MAX_SAMPLES = 500_000
+
     private const val MICROS_PER_SECOND = 1_000_000L
 
     /**
@@ -209,6 +212,7 @@ internal object Mp4SubtitleSampleTables {
         elst.position = HEADER_SIZE
         val version = fullBoxVersion(elst.readInt())
         val entryCount = elst.readUnsignedIntToInt()
+        if (entryCount > elst.remaining / (if (version == 1) 20 else 12)) throw Mp4ParseException("edit list too long")
         val durations = LongArray(entryCount)
         val mediaTimes = LongArray(entryCount)
         for (i in 0 until entryCount) {
@@ -235,6 +239,7 @@ internal object Mp4SubtitleSampleTables {
             ?: child(bytes, stbl, TYPE_stz2)?.let { Stz2Sizes(Reader(bytes, it)) }
             ?: throw Mp4ParseException("Track has no sample table size information")
         var sampleCount = sampleSizes.sampleCount
+        if (sampleCount > MAX_SAMPLES) throw Mp4ParseException("too many samples")
         if (sampleCount == 0) {
             return Mp4SubtitleSampleTable(trackId, codec, mdhd.language, LongArray(0), IntArray(0), 0L)
         }
@@ -477,6 +482,7 @@ internal object Mp4SubtitleSampleTables {
         private val start = box.start
         private val end = box.end
         var position: Int = 0
+        val remaining: Int get() = end - start - position
 
         private fun take(count: Int): Int {
             val at = start + position

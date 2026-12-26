@@ -3,6 +3,7 @@ package com.nuvio.app.features.downloads
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -19,11 +20,7 @@ class DownloadsTransferWorker(context: Context, parameters: WorkerParameters) : 
         DownloadsLiveStatusPlatform.initialize(applicationContext)
         try {
             if (AppFeaturePolicy.downloadForegroundServiceEnabled) {
-                setForeground(ForegroundInfo(
-                    DownloadsLiveStatusPlatform.notificationId(transfer.item.id),
-                    DownloadsLiveStatusPlatform.buildNotification(applicationContext, transfer.item),
-                    if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
-                ))
+                runInForeground(transfer)
             }
             val retry = scheduler.execute(transfer) { DownloadsLiveStatusPlatform.notifyTransfer(it.item) }
             scheduler.notifyCurrent(fileName)
@@ -34,6 +31,21 @@ class DownloadsTransferWorker(context: Context, parameters: WorkerParameters) : 
             scheduler.fail(transfer, error)
             scheduler.notifyCurrent(fileName)
             return Result.failure()
+        }
+    }
+
+    /** Android 12 and up may refuse this while the app is closed; the download then goes on without it. */
+    private suspend fun runInForeground(transfer: AndroidDownloadTransfer) {
+        try {
+            setForeground(ForegroundInfo(
+                DownloadsLiveStatusPlatform.notificationId(transfer.item.id),
+                DownloadsLiveStatusPlatform.buildNotification(applicationContext, transfer.item),
+                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
+            ))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: IllegalStateException) {
+            Log.w("Downloads", "Downloading without a foreground service", error)
         }
     }
 }

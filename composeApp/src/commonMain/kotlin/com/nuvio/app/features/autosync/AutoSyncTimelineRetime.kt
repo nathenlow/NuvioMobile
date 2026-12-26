@@ -9,6 +9,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlin.math.sqrt
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -97,6 +98,11 @@ internal object AutoSyncTimelineRetimer {
     private const val DELAY_ONLY_MIN_SCORE = 0.78
     private const val DELAY_ONLY_MIN_MARGIN = 0.02
     private const val DELAY_ONLY_STABLE_OVERRIDE_MIN_MARGIN = 0.01
+    private const val START_EVIDENCE_MIN_CUES = 20
+    private const val START_EVIDENCE_MIN_GAIN = 0.08
+    private const val START_EVIDENCE_NOISE_FACTOR = 4.0
+    private val START_EVIDENCE_DISTANT_OFFSETS_MS =
+        longArrayOf(-53_000L, -41_000L, -29_000L, -19_000L, -13_000L, -7_000L, 7_000L, 13_000L, 19_000L, 29_000L, 41_000L, 53_000L)
     private const val DELAY_ONLY_MIN_SEGMENT_SCORE = 0.68
     private const val DELAY_ONLY_SEGMENT_SEARCH_RADIUS_MS = 1_000L
     private const val DELAY_ONLY_MAX_SEGMENT_OFFSET_DELTA_MS = 500L
@@ -1627,6 +1633,12 @@ internal object AutoSyncTimelineRetimer {
             ?: coarse
 
         if (best.score < DELAY_ONLY_MIN_SCORE) return null
+        if (
+            allowAmbiguousMargin && margin < DELAY_ONLY_MIN_MARGIN &&
+            !startsSupportOffset(referenceActivity.starts, targetActivity.starts, best.interceptMs)
+        ) {
+            return null
+        }
         if (maxAbsOffsetMs.isFinite() && abs(best.interceptMs).toDouble() > maxAbsOffsetMs) {
             return null
         }
@@ -2480,6 +2492,24 @@ internal object AutoSyncTimelineRetimer {
             }
         }
         return chosen
+    }
+
+    /**
+     * Whether more cue starts meet at [interceptMs] than at offsets that cannot be right. Tracks that cover
+     * nearly all of the time, such as captions for the hard of hearing, overlap well at any offset.
+     */
+    private fun startsSupportOffset(
+        referenceStarts: LongArray,
+        targetStarts: LongArray,
+        interceptMs: Long,
+    ): Boolean {
+        if (referenceStarts.isEmpty() || targetStarts.size < START_EVIDENCE_MIN_CUES) return true
+        val chance = START_EVIDENCE_DISTANT_OFFSETS_MS
+            .map { startAgreement(referenceStarts, targetStarts, 1.0, interceptMs + it) }
+            .average()
+        val agreement = startAgreement(referenceStarts, targetStarts, 1.0, interceptMs)
+        val noise = START_EVIDENCE_NOISE_FACTOR * sqrt(chance / targetStarts.size)
+        return agreement - chance >= maxOf(START_EVIDENCE_MIN_GAIN, noise)
     }
 
     /**

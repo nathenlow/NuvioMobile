@@ -32,6 +32,10 @@ internal actual object DownloadsStorage {
             ?.apply()
     }
 
+    actual fun savePayload(profileId: Int, payload: String?) {
+        preferences?.edit()?.putString(ProfileScopedKey.of(payloadKey, profileId), payload)?.apply()
+    }
+
     // A device-wide setting, so it is not scoped to the active profile.
     actual fun loadMaxConcurrentDownloads(): Int? =
         preferences?.takeIf { it.contains(maxConcurrentKey) }?.getInt(maxConcurrentKey, 0)

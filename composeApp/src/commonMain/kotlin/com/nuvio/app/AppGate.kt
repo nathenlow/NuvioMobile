@@ -382,6 +382,18 @@ internal fun AppGate(
         }
     }
 
+    val activeProfileGone = profileState.activeProfile == null && profileState.hasEverSelectedProfile &&
+        profileState.profiles.isNotEmpty()
+    LaunchedEffect(activeProfileGone, gateScreen) {
+        if (!activeProfileGone || pendingProfileIndex != null) return@LaunchedEffect
+        // The profile in use was deleted, here or on another device: ask who is watching.
+        if (gateScreen == AppGateScreen.Main.name || gateScreen == AppGateScreen.ProfileSelection.name) {
+            autoSkipProfileSelection = true
+            profileSelectionLoading = false
+            gateScreen = AppGateScreen.ProfileSelection.name
+        }
+    }
+
     LaunchedEffect((authState as? AuthState.Authenticated)?.userId) {
         val authenticatedState = authState as? AuthState.Authenticated ?: return@LaunchedEffect
         ProfileRepository.ensureLoaded(authenticatedState.userId)

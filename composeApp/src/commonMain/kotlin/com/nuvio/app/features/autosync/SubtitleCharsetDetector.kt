@@ -402,14 +402,22 @@ internal object SubtitleCharsetDetector {
     }
 
     private fun isCjkClean(bytes: ByteArray, offset: Int, length: Int, cs: String): Boolean =
-        autoSyncDecodeBytes(bytes, offset, length, cs, strict = true) != null
+        decodeSample(bytes, offset, length, cs) != null
+
+    /** Decodes a sample that can end in the middle of a character, which takes up to 4 bytes. */
+    private fun decodeSample(bytes: ByteArray, offset: Int, length: Int, cs: String): String? {
+        val maxCut = if (offset + length < bytes.size) 3 else 0
+        return (0..minOf(maxCut, length)).firstNotNullOfOrNull { cut ->
+            autoSyncDecodeBytes(bytes, offset, length - cut, cs, strict = true)
+        }
+    }
 
     // The Unicode blocks the detector scores (same ranges as Character.UnicodeBlock).
     private val HANGUL_SYLLABLES = '\uAC00'..'\uD7AF'
     private val CJK_UNIFIED_IDEOGRAPHS = '\u4E00'..'\u9FFF'
 
     private fun countBlockMatches(bytes: ByteArray, offset: Int, length: Int, cs: String, vararg blocks: CharRange): Int {
-        val decoded = autoSyncDecodeBytes(bytes, offset, length, cs, strict = true) ?: return 0
+        val decoded = decodeSample(bytes, offset, length, cs) ?: return 0
         var matched = 0
         for (c in decoded) {
             if (blocks.any { c in it }) matched++

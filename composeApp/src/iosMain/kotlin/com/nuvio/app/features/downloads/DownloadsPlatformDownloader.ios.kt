@@ -285,6 +285,9 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun reprioritize(fileNames: List<String>) = IosBackgroundDownloads.reprioritize(fileNames)
 
+    /** Every profile's list is checked instead; the system keeps an unfinished file outside the folder. */
+    actual fun fileNamesInTransfer(): Set<String> = emptySet()
+
     @OptIn(ExperimentalForeignApi::class)
     actual fun listDownloadEntries(): List<String> =
         NSFileManager.defaultManager.contentsOfDirectoryAtPath(downloadsDirectoryPath(), null)

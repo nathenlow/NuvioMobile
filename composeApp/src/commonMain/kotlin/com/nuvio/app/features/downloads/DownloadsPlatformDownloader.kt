@@ -107,4 +107,7 @@ internal expect object DownloadsPlatformDownloader {
 
     /** Names of everything in the downloads folder: videos, partial files and their side folders. */
     fun listDownloadEntries(): List<String>
+
+    /** Files of unfinished downloads the platform keeps track of itself, whichever profile they belong to. */
+    fun fileNamesInTransfer(): Set<String>
 }

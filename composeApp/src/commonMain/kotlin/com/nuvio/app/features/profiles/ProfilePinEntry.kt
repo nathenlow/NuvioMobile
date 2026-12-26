@@ -142,7 +142,7 @@ internal fun InlinePinEntry(
                                 error = if (result.retryAfterSeconds > 0) {
                                     getString(Res.string.pin_locked_try_again, result.retryAfterSeconds)
                                 } else {
-                                    getString(Res.string.pin_incorrect)
+                                    result.message ?: getString(Res.string.pin_incorrect)
                                 }
                                 pin = ""
                             }

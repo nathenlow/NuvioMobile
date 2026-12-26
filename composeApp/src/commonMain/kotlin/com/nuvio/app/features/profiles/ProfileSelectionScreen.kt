@@ -301,7 +301,9 @@ fun ProfileSelectionScreen(
             onVerify = { pin -> ProfileRepository.verifyPin(profile.profileIndex, pin) },
             onVerified = {
                 pinDialogProfile = null
-                if (interactionEnabled && profile.profileIndex != activeProfileIndex) {
+                if (interactionEnabled && isEditMode) {
+                    onEditProfile(profile)
+                } else if (interactionEnabled && profile.profileIndex != activeProfileIndex) {
                     onProfileSelected(profile)
                 }
             },

@@ -74,6 +74,14 @@ internal actual object PlatformLocalAccountDataCleaner {
         "collections_payload",
     )
 
+    actual fun wipeProfile(profileId: Int) {
+        val defaults = NSUserDefaults.standardUserDefaults
+        defaults.dictionaryRepresentation().keys
+            .filterIsInstance<String>()
+            .filter { it.endsWith("_$profileId") && !it.startsWith("downloads_") }
+            .forEach(defaults::removeObjectForKey)
+    }
+
     actual fun wipe() {
         val defaults = NSUserDefaults.standardUserDefaults
 

@@ -20,6 +20,15 @@ internal actual object DownloadsStorage {
         NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.of(payloadKey))
     }
 
+    actual fun savePayload(profileId: Int, payload: String?) {
+        val key = ProfileScopedKey.of(payloadKey, profileId)
+        if (payload == null) {
+            NSUserDefaults.standardUserDefaults.removeObjectForKey(key)
+        } else {
+            NSUserDefaults.standardUserDefaults.setObject(payload, forKey = key)
+        }
+    }
+
     // A device-wide setting, so it is not scoped to the active profile.
     actual fun loadMaxConcurrentDownloads(): Int? {
         val defaults = NSUserDefaults.standardUserDefaults

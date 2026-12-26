@@ -403,7 +403,13 @@ private fun StreamMarkersContent(onBack: () -> Unit) {
         }
         OutlinedButton(
             onClick = {
-                DownloadProfilesRepository.saveFormat(StreamFormatSetup(nameTemplate, descriptionTemplate, active))
+                // Markers that came with a shared profile are in no template, and its rules still need them.
+                val fromTemplates =
+                    AioFormatterParser.parse(saved.nameTemplate) + AioFormatterParser.parse(saved.descriptionTemplate)
+                val imported = saved.markers.filter { it !in fromTemplates && it !in found }
+                DownloadProfilesRepository.saveFormat(
+                    StreamFormatSetup(nameTemplate, descriptionTemplate, (active + imported).distinct()),
+                )
                 onBack()
             },
             modifier = Modifier.fillMaxWidth(),

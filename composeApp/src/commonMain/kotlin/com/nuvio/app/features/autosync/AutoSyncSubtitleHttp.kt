@@ -11,7 +11,7 @@ import com.nuvio.app.features.addons.RawHttpResponse
  */
 internal object AutoSyncSubtitleHttp {
     private const val READ_BUFFER_BYTES = 32 * 1024
-    private const val TRUNCATION_SUFFIX = "\n...[truncated]"
+    internal const val TRUNCATION_SUFFIX = "\n...[truncated]"
 
     suspend fun get(
         url: String,

@@ -24,6 +24,8 @@ import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.player.SubtitleRepository
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.profiles.ProfilePinCacheStorage
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.profiles.MAX_PROFILES
 import com.nuvio.app.features.search.SearchRepository
@@ -97,6 +99,20 @@ internal object LocalAccountDataCleaner {
         StreamContextStore.clear()
     }
 
+    /**
+     * Removes what a deleted profile left on this device, down to its logins. The next profile that is
+     * created gets the same number and would otherwise take it all over.
+     */
+    fun wipeProfile(profileId: Int) {
+        ensureTrackingProvidersRegistered()
+        TrackingProviderRegistry.removeStoredProfiles(listOf(profileId))
+        ServerRepository.removeProfile(profileId)
+        UsenetRepository.removeProfile(profileId)
+        DownloadsRepository.removeProfile(profileId)
+        ProfilePinCacheStorage.removePayload(profileId)
+        PlatformLocalAccountDataCleaner.wipeProfile(profileId)
+    }
+
     internal fun wipePlatformStorage(wipeStorage: () -> Unit = PlatformLocalAccountDataCleaner::wipe) {
         try {
             wipeStorage()
@@ -110,4 +126,7 @@ internal object LocalAccountDataCleaner {
 
 internal expect object PlatformLocalAccountDataCleaner {
     fun wipe()
+
+    /** Removes everything stored under the profile's number, except its downloads. */
+    fun wipeProfile(profileId: Int)
 }

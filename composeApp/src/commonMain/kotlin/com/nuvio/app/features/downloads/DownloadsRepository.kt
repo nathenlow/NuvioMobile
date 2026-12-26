@@ -8,6 +8,8 @@ import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.profiles.MAX_PROFILES
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -31,6 +33,14 @@ import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
 object DownloadsRepository {
+    /**
+     * Held while the list, the queue or the handles change. The app's screens, the platform's callbacks
+     * and moves between storages all do that, each on their own thread.
+     */
+    private val stateLock = SynchronizedObject()
+
+    private inline fun <T> locked(block: () -> T): T = synchronized(stateLock, block)
+
     private val _uiState = MutableStateFlow(DownloadsUiState())
     val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
 
@@ -59,9 +69,8 @@ object DownloadsRepository {
     private var driveJob: Job? = null
     private var nextDownloadOrdinal = 0L
 
-    fun ensureLoaded() {
-        if (hasLoaded) return
-        loadFromDisk()
+    fun ensureLoaded(): Unit = locked {
+        if (!hasLoaded) loadFromDisk()
     }
 
     private fun observeDrive() {
@@ -73,7 +82,7 @@ object DownloadsRepository {
     }
 
     /** A drive came or went: its titles join or leave the list, and downloads waiting for it start. */
-    private fun onDriveChanged(state: DriveState) {
+    private fun onDriveChanged(state: DriveState): Unit = locked {
         if (!hasLoaded) return
         driveItems = state.items
         val local = _uiState.value.items.filterNot { it.isOnDriveLibrary }
@@ -111,6 +120,7 @@ object DownloadsRepository {
                     continue
                 }
                 if (moved.driveId == null) continue
+                if (deletedDuringMove(item, moved)) continue
                 mutateItem(item.id) { current ->
                     current.copy(localFileUri = moved.localFileUri, driveId = moved.driveId, moveToDriveId = null)
                 }
@@ -119,7 +129,7 @@ object DownloadsRepository {
     }
 
     /** Starts downloads that stopped for lack of room, as far as there is room for them now. */
-    private fun resumeWaitingForSpace() {
+    private fun resumeWaitingForSpace(): Unit = locked {
         val waiting = _uiState.value.items.filter { it.waitingForSpace && it.status == DownloadStatus.Paused }
         if (waiting.isEmpty()) return
         val volumes = DownloadsPlatformDownloader.storageVolumes()
@@ -136,13 +146,13 @@ object DownloadsRepository {
         }
     }
 
-    fun onProfileChanged() {
+    fun onProfileChanged(): Unit = locked {
         // The other profile's downloads carry on, and their outcome waits until that profile is back.
         activeHandles.entries.removeAll { it.value.detach() }
         loadFromDisk()
     }
 
-    fun setMaxConcurrentDownloads(value: Int) {
+    fun setMaxConcurrentDownloads(value: Int): Unit = locked {
         val limit = value.coerceIn(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS)
         _maxConcurrentDownloads.value = limit
         DownloadsStorage.saveMaxConcurrentDownloads(limit)
@@ -154,7 +164,7 @@ object DownloadsRepository {
         _hasUnseenCompleted.value = false
     }
 
-    fun clearLocalState() {
+    fun clearLocalState(): Unit = locked {
         activeHandles.values.forEach(DownloadsTaskHandle::cancel)
         activeHandles.clear()
         startQueue.clear()
@@ -260,7 +270,7 @@ object DownloadsRepository {
         stream: StreamItem,
         /** The storage to save to, when the user chose one for this download. */
         targetVolumeId: String? = null,
-    ): DownloadEnqueueResult {
+    ): DownloadEnqueueResult = locked {
         ensureLoaded()
 
         val directUrl = stream.playableDirectUrl
@@ -304,11 +314,11 @@ object DownloadsRepository {
         val currentItems = _uiState.value.items.toMutableList()
         val driveId = (targetVolumeId ?: DownloadsPlatformDownloader.selectedStorageVolumeId()).takeIf(::isDriveVolumeId)
         // A copy on a drive is only replaced by a download to that same drive.
-        val existing = currentItems.firstOrNull {
-            it.logicalContentKey == logicalKey && (!it.isOnDriveLibrary || it.driveId == driveId)
-        }
-        if (existing != null) {
+        for (existing in currentItems.toList()) {
+            if (existing.logicalContentKey != logicalKey || (existing.isOnDriveLibrary && existing.driveId != driveId)) continue
             replacedExisting = true
+            // A copy that can be watched stays until the new one has finished (see removeReplacedCopies).
+            if (existing.hasPlayableLocalFile()) continue
             activeHandles.remove(existing.id)?.cancel()
             startQueue.remove(existing.id)
             DownloadsPlatformDownloader.removeFile(playableLocalFileUri(existing) ?: existing.localFileUri)
@@ -395,7 +405,7 @@ object DownloadsRepository {
         }
     }
 
-    fun pauseDownload(downloadId: String) {
+    fun pauseDownload(downloadId: String): Unit = locked {
         ensureLoaded()
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
         if (item.status != DownloadStatus.Downloading) return
@@ -412,7 +422,7 @@ object DownloadsRepository {
         pumpQueue()
     }
 
-    fun pauseActiveDownloads() {
+    fun pauseActiveDownloads(): Unit = locked {
         ensureLoaded()
         _uiState.value.items
             .filter { it.status == DownloadStatus.Downloading }
@@ -420,7 +430,7 @@ object DownloadsRepository {
             .forEach(::pauseDownload)
     }
 
-    fun resumePausedDownloads() {
+    fun resumePausedDownloads(): Unit = locked {
         ensureLoaded()
         _uiState.value.items
             .filter { it.status == DownloadStatus.Paused }
@@ -428,7 +438,7 @@ object DownloadsRepository {
             .forEach(::resumeDownload)
     }
 
-    fun resumeDownload(downloadId: String) {
+    fun resumeDownload(downloadId: String): Unit = locked {
         ensureLoaded()
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
         if (item.status != DownloadStatus.Paused && item.status != DownloadStatus.Failed) return
@@ -451,7 +461,7 @@ object DownloadsRepository {
         resumeDownload(downloadId)
     }
 
-    internal fun reattachBackgroundDownload(downloadId: String) {
+    internal fun reattachBackgroundDownload(downloadId: String): Unit = locked {
         if (!hasLoaded) return
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
         activeHandles.remove(downloadId)?.cancel()
@@ -461,7 +471,7 @@ object DownloadsRepository {
         if (restored.status == DownloadStatus.Downloading) startDownload(restored)
     }
 
-    fun cancelDownload(downloadId: String) {
+    fun cancelDownload(downloadId: String): Unit = locked {
         ensureLoaded()
         removeDownloads(_uiState.value.items.filter { it.id == downloadId })
     }
@@ -470,7 +480,7 @@ object DownloadsRepository {
      * Cancels every download that is not finished, deleting its partial file. Finished downloads are
      * kept. With [parentMetaId] only that show's downloads are cancelled. Returns how many were cancelled.
      */
-    fun cancelUnfinishedDownloads(parentMetaId: String? = null): Int {
+    fun cancelUnfinishedDownloads(parentMetaId: String? = null): Int = locked {
         ensureLoaded()
         val showId = parentMetaId?.trim()
         val targets = _uiState.value.items.filter { item ->
@@ -483,7 +493,7 @@ object DownloadsRepository {
      * Resumes every paused or failed download, first episode first. With [parentMetaId] only that
      * show's downloads are resumed. Returns how many were resumed.
      */
-    fun resumeAllDownloads(parentMetaId: String? = null): Int {
+    fun resumeAllDownloads(parentMetaId: String? = null): Int = locked {
         ensureLoaded()
         val showId = parentMetaId?.trim()
         val targets = _uiState.value.items
@@ -501,7 +511,7 @@ object DownloadsRepository {
      * pages stay current. Only titles that already have downloads are touched: nothing is saved for
      * a title without any, and the details still go when its last download does.
      */
-    fun refreshSavedMetadata(meta: com.nuvio.app.features.details.MetaDetails) {
+    fun refreshSavedMetadata(meta: com.nuvio.app.features.details.MetaDetails): Unit = locked {
         ensureLoaded()
         val showId = meta.id.trim()
         if (_uiState.value.items.none { it.parentMetaId.trim() == showId }) return
@@ -563,7 +573,7 @@ object DownloadsRepository {
 
     /** Makes the screens that show saved pictures read them again. */
     internal fun onArtworkSaved() {
-        _uiState.update { it.copy(artworkRevision = it.artworkRevision + 1) }
+        locked { _uiState.value = _uiState.value.copy(artworkRevision = _uiState.value.artworkRevision + 1) }
     }
 
     private val storageScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -654,12 +664,15 @@ object DownloadsRepository {
         var failed = 0
         try {
             for (item in toMove) {
+                if (_uiState.value.items.none { it.id == item.id }) continue
                 _storageMigration.update { it.copy(currentTitle = item.episodeTitle?.takeIf(String::isNotBlank) ?: item.title) }
                 try {
                     val updated = DownloadsPlatformDownloader.moveToVolume(item, volumeId) { bytes ->
                         _storageMigration.update { it.copy(movedBytes = it.movedBytes + bytes) }
                     }
-                    if (item.driveId != null && updated.driveId == null) {
+                    if (deletedDuringMove(item, updated)) {
+                        continue
+                    } else if (item.driveId != null && updated.driveId == null) {
                         finishMoveFromDrive(item, updated)
                     } else if (updated.localFileUri != item.localFileUri) {
                         mutateItem(item.id) { current ->
@@ -677,13 +690,12 @@ object DownloadsRepository {
         } finally {
             // Even when stopped part-way, point finished downloads at the files where they are now.
             withContext(NonCancellable) {
-                var changed = false
-                val fixed = _uiState.value.items.map { item ->
-                    normalizeCompletedLocalFileUri(item).also { if (it != item) changed = true }
-                }
-                if (changed) {
-                    publish(fixed)
-                    persist()
+                locked {
+                    val fixed = _uiState.value.items.map(::normalizeCompletedLocalFileUri)
+                    if (fixed != _uiState.value.items) {
+                        publish(fixed)
+                        persist()
+                    }
                 }
                 _storageMigration.value = StorageMigrationState()
             }
@@ -691,11 +703,19 @@ object DownloadsRepository {
         return StorageMoveResult.Done(moved = moved, failed = failed)
     }
 
+    /** Removes the copy a move made of a download that the user deleted meanwhile. */
+    private fun deletedDuringMove(source: DownloadItem, copy: DownloadItem): Boolean {
+        if (_uiState.value.items.any { it.id == source.id }) return false
+        if (copy.localFileUri != source.localFileUri) DownloadsPlatformDownloader.removeFile(copy.localFileUri)
+        DownloadsPlatformDownloader.removePartialFile(copy.fileName)
+        return true
+    }
+
     /**
      * Lists the device copy first and only then deletes the drive's, so the title never drops out of
      * the list in between, which also holds if the drive was pulled right after the copy.
      */
-    private fun finishMoveFromDrive(source: DownloadItem, moved: DownloadItem) {
+    private fun finishMoveFromDrive(source: DownloadItem, moved: DownloadItem): Unit = locked {
         val items = _uiState.value.items
         publish(if (items.any { it.id == moved.id }) items.map { if (it.id == moved.id) moved else it } else items + moved)
         persist()
@@ -704,20 +724,56 @@ object DownloadsRepository {
     }
 
     /** Deletes every download of a title, finished or not, along with the details saved for it. */
-    fun deleteTitleDownloads(parentMetaId: String): Int {
+    fun deleteTitleDownloads(parentMetaId: String): Int = locked {
         ensureLoaded()
         val showId = parentMetaId.trim()
         return removeDownloads(_uiState.value.items.filter { it.parentMetaId.trim() == showId })
     }
 
+    /** Deletes everything a deleted profile had downloaded to this device. Copies on a drive are kept. */
+    fun removeProfile(profileId: Int): Unit = locked {
+        if (hasLoaded && profileId == ProfileRepository.activeProfileId) {
+            removeDownloads(_uiState.value.items.filterNot { it.isOnDriveLibrary })
+        } else {
+            removeFiles(savedItems(profileId))
+        }
+        DownloadsStorage.savePayload(profileId, null)
+    }
+
+    /** Cancels downloads that belong to other profiles than the active one, by their file names. */
+    fun cancelOtherProfilesDownloads(fileNames: Set<String>): Unit = locked {
+        if (fileNames.isEmpty()) return@locked
+        (1..MAX_PROFILES).filter { it != ProfileRepository.activeProfileId }.forEach { profileId ->
+            val payload = DownloadsStorage.loadPayload(profileId).orEmpty()
+            val (cancelled, kept) = DownloadsCodec.decodeItems(payload).partition { it.fileName in fileNames }
+            if (cancelled.isEmpty()) return@forEach
+            removeFiles(cancelled)
+            val titles = kept.mapTo(hashSetOf()) { it.parentMetaId }
+            val snapshots = DownloadsCodec.decodeSnapshots(payload).filterKeys { it in titles }
+            DownloadsStorage.savePayload(profileId, DownloadsCodec.encodeItems(kept, snapshots))
+        }
+    }
+
+    private fun savedItems(profileId: Int): List<DownloadItem> =
+        DownloadsCodec.decodeItems(DownloadsStorage.loadPayload(profileId).orEmpty())
+
+    /** Stops and deletes downloads that are not in the list on screen. */
+    private fun removeFiles(items: List<DownloadItem>) {
+        items.filterNot { it.isOnDriveLibrary }.forEach { item ->
+            val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName)
+            DownloadsPlatformDownloader.removeFile(uri ?: item.localFileUri)
+            DownloadsPlatformDownloader.removePartialFile(item.fileName)
+        }
+    }
+
     /** Deletes the given downloads and their files, leaving the rest of the title alone. */
-    fun deleteDownloads(downloadIds: Set<String>): Int {
+    fun deleteDownloads(downloadIds: Set<String>): Int = locked {
         ensureLoaded()
         return removeDownloads(_uiState.value.items.filter { it.id in downloadIds })
     }
 
     /** Stops the given downloads and removes them with their files. Returns how many there were. */
-    private fun removeDownloads(targets: List<DownloadItem>): Int {
+    private fun removeDownloads(targets: List<DownloadItem>): Int = locked {
         if (targets.isEmpty()) return 0
         targets.forEach { item ->
             activeHandles.remove(item.id)?.cancel()
@@ -780,7 +836,7 @@ object DownloadsRepository {
         val entries = DownloadsPlatformDownloader.listDownloadEntries()
         // Every profile keeps its files in this one folder. Read after the folder, so a download started
         // while this runs is known too.
-        val knownFiles = filesOfOtherProfiles() + kept.map { it.fileName } +
+        val knownFiles = filesOfOtherProfiles() + DownloadsPlatformDownloader.fileNamesInTransfer() + kept.map { it.fileName } +
             _uiState.value.items.filterNot { it.id in missingIds }.map { it.fileName }
         val knownKeys = kept.mapTo(hashSetOf()) { it.logicalContentKey }
         val restored = mutableListOf<DownloadItem>()
@@ -826,11 +882,11 @@ object DownloadsRepository {
         }
 
         // Apply to whatever the list is now, as downloads may have moved on while this ran.
-        val current = _uiState.value.items
-        val updated = current.filterNot { it.id in missingIds } + restored
         if (missingIds.isNotEmpty() || restored.isNotEmpty()) {
-            publish(updated)
-            persist()
+            locked {
+                publish(_uiState.value.items.filterNot { it.id in missingIds } + restored)
+                persist()
+            }
         }
         DownloadsVerifyResult(
             removedRecords = missingIds.size,
@@ -843,11 +899,11 @@ object DownloadsRepository {
 
     private fun filesOfOtherProfiles(): Set<String> =
         (1..MAX_PROFILES).filter { it != ProfileRepository.activeProfileId }
-            .flatMap { DownloadsCodec.decodeItems(DownloadsStorage.loadPayload(it).orEmpty()) }
+            .flatMap(::savedItems)
             .mapTo(hashSetOf()) { it.fileName }
 
     /** Moves one unfinished download to where another one is, as when it is dragged over it. */
-    fun moveDownload(fromId: String, toId: String) {
+    fun moveDownload(fromId: String, toId: String): Unit = locked {
         ensureLoaded()
         val items = _uiState.value.items.toMutableList()
         val from = items.indexOfFirst { it.id == fromId }
@@ -860,7 +916,7 @@ object DownloadsRepository {
     }
 
     /** Puts one unfinished download first in line. A running download is not interrupted. */
-    fun moveToTop(downloadId: String) {
+    fun moveToTop(downloadId: String): Unit = locked {
         ensureLoaded()
         val items = _uiState.value.items.toMutableList()
         val from = items.indexOfFirst { it.id == downloadId }
@@ -873,7 +929,7 @@ object DownloadsRepository {
     }
 
     /** Puts every unfinished download of a show first in line, first episode first. */
-    fun moveSeriesToTop(parentMetaId: String) {
+    fun moveSeriesToTop(parentMetaId: String): Unit = locked {
         ensureLoaded()
         val showId = parentMetaId.trim()
         val items = _uiState.value.items.toMutableList()
@@ -889,7 +945,7 @@ object DownloadsRepository {
         syncPlatformPriority()
     }
 
-    private fun loadFromDisk() {
+    private fun loadFromDisk(): Unit = locked {
         _maxConcurrentDownloads.value = DownloadsStorage.loadMaxConcurrentDownloads()
             ?.coerceIn(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS)
             ?: DEFAULT_MAX_CONCURRENT_DOWNLOADS
@@ -929,19 +985,25 @@ object DownloadsRepository {
         if (shouldPersistNormalized || tooSmall.isNotEmpty()) {
             persist()
         }
+        // One that finished with the app closed has the copy it replaced still next to it.
+        _uiState.value.items
+            .filter { it.status == DownloadStatus.Completed && !it.isOnDriveLibrary }
+            .flatMap { replacedCopies(_uiState.value.items, it) }
+            .distinctBy { it.id }
+            .let(::removeDownloads)
         normalized.filter { it.status == DownloadStatus.Downloading && it.id !in activeHandles }
             .forEach(::startDownload)
         resumeWaitingForSpace()
     }
 
     /** Queues a download; it starts once fewer than the concurrent download limit are running. */
-    private fun startDownload(item: DownloadItem) {
+    private fun startDownload(item: DownloadItem): Unit = locked {
         if (item.id in activeHandles || item.id in startQueue) return
         startQueue.addLast(item.id)
         pumpQueue()
     }
 
-    private fun pumpQueue() {
+    private fun pumpQueue(): Unit = locked {
         // The list order is the priority order, so the first waiting download in the list starts next.
         // Where the platform keeps the queue itself (Android), everything is handed over at once.
         val capacity = if (DownloadsPlatformDownloader.managesQueue) Int.MAX_VALUE else _maxConcurrentDownloads.value
@@ -962,7 +1024,7 @@ object DownloadsRepository {
         }
     }
 
-    private fun launchDownload(item: DownloadItem) {
+    private fun launchDownload(item: DownloadItem): Unit = locked {
         val request = DownloadPlatformRequest(item)
 
         val handle = DownloadsPlatformDownloader.start(
@@ -982,7 +1044,7 @@ object DownloadsRepository {
                 }
             },
             onSuccess = { localFileUri, totalBytes ->
-                activeHandles.remove(item.id)
+                forgetHandle(item.id)
                 val finalBytes = totalBytes?.takeIf { it > 0L }
                     ?: _uiState.value.items.firstOrNull { it.id == item.id }?.downloadedBytes
                     ?: 0L
@@ -1007,12 +1069,13 @@ object DownloadsRepository {
                         ).also { completed = it }
                     }
                     completed?.let(::writeRecord)
+                    completed?.let(::removeReplacedCopies)
                     movePendingToDrive()
                 }
                 pumpQueue()
             },
             onFailure = { message ->
-                activeHandles.remove(item.id)
+                forgetHandle(item.id)
                 mutateItem(item.id) { current ->
                     if (current.status != DownloadStatus.Downloading) {
                         current
@@ -1027,7 +1090,7 @@ object DownloadsRepository {
                 pumpQueue()
             },
             onPaused = {
-                activeHandles.remove(item.id)
+                forgetHandle(item.id)
                 mutateItem(item.id) { current ->
                     if (current.status != DownloadStatus.Downloading) return@mutateItem current
                     // The platform knows why it stopped, when it was not the user.
@@ -1046,11 +1109,18 @@ object DownloadsRepository {
         activeHandles[item.id] = handle
     }
 
+    private fun forgetHandle(downloadId: String): Unit = locked { activeHandles.remove(downloadId) }
+
+    /** Deletes the older finished copies of a title that [finished] was downloaded to replace. */
+    private fun removeReplacedCopies(finished: DownloadItem) {
+        removeDownloads(replacedCopies(_uiState.value.items, finished))
+    }
+
     /**
      * A "finished" file under [MIN_VIDEO_BYTES] is not a video, usually an add-on's loading page or an
      * uncached file. It is deleted and the download fails with a message, so another stream can be tried.
      */
-    private fun rejectTooSmall(downloadId: String, localFileUri: String?) {
+    private fun rejectTooSmall(downloadId: String, localFileUri: String?): Unit = locked {
         val message = runBlocking { getString(Res.string.downloads_error_too_small) }
         var fileName: String? = null
         mutateItem(downloadId) { current ->
@@ -1074,7 +1144,7 @@ object DownloadsRepository {
         downloadId: String,
         progressOnly: Boolean = false,
         transform: (DownloadItem) -> DownloadItem,
-    ) {
+    ): Unit = locked {
         var changed = false
         val updated = _uiState.value.items.map { item ->
             if (item.id == downloadId) {
@@ -1091,14 +1161,14 @@ object DownloadsRepository {
         }
     }
 
-    private fun replaceItem(item: DownloadItem) {
+    private fun replaceItem(item: DownloadItem): Unit = locked {
         val updated = _uiState.value.items.map { existing ->
             if (existing.id == item.id) item else existing
         }
         publish(updated)
     }
 
-    private fun publish(items: List<DownloadItem>) {
+    private fun publish(items: List<DownloadItem>): Unit = locked {
         val previousStatuses = _uiState.value.items.associate { it.id to it.status }
         if (items.any { it.status == DownloadStatus.Completed && previousStatuses[it.id].let { status -> status != null && status != DownloadStatus.Completed } }) {
             _hasUnseenCompleted.value = true
@@ -1124,7 +1194,7 @@ object DownloadsRepository {
         }
 
     /** Tells the platform the current priority order, and applies a changed concurrent limit. */
-    private fun syncPlatformPriority() {
+    private fun syncPlatformPriority(): Unit = locked {
         if (!DownloadsPlatformDownloader.managesQueue) return
         DownloadsPlatformDownloader.reprioritize(
             _uiState.value.items.filter { it.status == DownloadStatus.Downloading }.map { it.fileName },
@@ -1139,7 +1209,7 @@ object DownloadsRepository {
 
     private val progressSaves = ProgressThrottle(PROGRESS_SAVE_INTERVAL_MS)
 
-    private fun persist() {
+    private fun persist(): Unit = locked {
         progressSaves.restart(DownloadsClock.nowEpochMs())
         // A show's saved episode list goes with its last download.
         val titlesWithDownloads = _uiState.value.items.mapTo(hashSetOf()) { it.parentMetaId }
@@ -1164,7 +1234,7 @@ object DownloadsRepository {
         DownloadsStorage.savePreferredResolution(value)
     }
 
-    fun setSaveFullEpisodeList(enabled: Boolean) {
+    fun setSaveFullEpisodeList(enabled: Boolean): Unit = locked {
         ensureLoaded()
         _saveFullEpisodeList.value = enabled
         DownloadsStorage.saveSaveFullEpisodeList(enabled)
@@ -1176,7 +1246,7 @@ object DownloadsRepository {
         }
     }
 
-    private fun captureEpisodeSnapshot(meta: com.nuvio.app.features.details.MetaDetails) {
+    private fun captureEpisodeSnapshot(meta: com.nuvio.app.features.details.MetaDetails): Unit = locked {
         if (!_saveFullEpisodeList.value) return
         val episodes = meta.videos.mapNotNull { video ->
             val season = video.season ?: return@mapNotNull null
@@ -1243,6 +1313,14 @@ object DownloadsRepository {
                 localFileUri = localFileUri,
                 destinationFileName = fileName,
             ) != null
+}
+
+/** Finished copies of the title [finished] holds that are older than it and in the same place. */
+internal fun replacedCopies(items: List<DownloadItem>, finished: DownloadItem): List<DownloadItem> = items.filter {
+    it.id != finished.id && it.status == DownloadStatus.Completed &&
+        it.logicalContentKey == finished.logicalContentKey &&
+        (!it.isOnDriveLibrary || it.driveId == finished.driveId) &&
+        it.createdAtEpochMs < finished.createdAtEpochMs
 }
 
 @Serializable

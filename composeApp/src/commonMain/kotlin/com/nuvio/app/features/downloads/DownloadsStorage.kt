@@ -4,6 +4,8 @@ internal expect object DownloadsStorage {
     fun loadPayload(): String?
     fun loadPayload(profileId: Int): String?
     fun savePayload(payload: String)
+    /** With null the profile's list is removed. */
+    fun savePayload(profileId: Int, payload: String?)
     fun loadMaxConcurrentDownloads(): Int?
     fun saveMaxConcurrentDownloads(value: Int)
     fun loadSaveFullEpisodeList(): Boolean?
