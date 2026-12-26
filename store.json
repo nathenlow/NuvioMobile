@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.11",
+          "buildVersion": "198",
+          "date": "2026-12-26T12:34:48Z",
+          "localizedDescription": "## Highlights\n\n**Faster**\n\n- Stream lists, download profiles and the Downloads page do much less work, most noticeably with long lists.\n- Downloading no longer saves the whole download list on every progress update.\n- Downloaded videos are read from storage in larger blocks (Android).\n\n**Fixes**\n\n- iOS: the buffered part of the player's progress bar now shows what is really loaded.\n- iOS: the folder button on the Downloads page is visible on dark backgrounds.\n- Cancelling a show's unfinished downloads lets downloads that waited for space continue.\n- iOS: the video goes on if the server drops the connection while you switch subtitles.\n- iOS: Play continues from where you were after a stream drops mid-way.\n\n**From upstream Nuvio**\n\n- Faster, more reliable embedded subtitle sync that copes with cuts. The separate \"aggressive\" mode is gone.\n- Usenet: search modes per indexer, plus filters and sorting for built-in results.\n- Many fixes for the player, plugins, profiles, Trakt, Simkl and MDBList.\n- Slovenian translation.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.10...v1.0.11\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.11/nuvio-1.0.11-full-release.ipa",
+          "size": 94889772,
+          "sha256": "c7482700d1054c40cb9f4f8ab74b2efe66ac024e9d9b5945b0e92e24ff7fe882",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.10",
           "buildVersion": "197",
           "date": "2026-12-23T07:21:42Z",
