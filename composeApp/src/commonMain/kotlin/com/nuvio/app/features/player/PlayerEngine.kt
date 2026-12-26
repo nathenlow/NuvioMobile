@@ -10,8 +10,8 @@ interface PlayerEngineController {
     fun seekTo(positionMs: Long)
     fun seekBy(offsetMs: Long)
     fun retry()
-    /** Goes on at [positionMs] after the stream died and the engine stopped there. */
-    fun resumeAfterEarlyEnd(positionMs: Long) = seekTo(positionMs)
+    /** Goes on at [positionMs] when the engine is at its end, or stopped because the stream died. */
+    fun resumeFromEnd(positionMs: Long) = seekTo(positionMs)
     fun setPlaybackSpeed(speed: Float)
     fun setMuted(muted: Boolean) {}
     fun getAudioTracks(): List<AudioTrack>

@@ -120,7 +120,7 @@ actual fun PlatformPlayerSurface(
                 bridge.retry()
             }
 
-            override fun resumeAfterEarlyEnd(positionMs: Long) {
+            override fun resumeFromEnd(positionMs: Long) {
                 bridge.reload(positionMs)
             }
 
