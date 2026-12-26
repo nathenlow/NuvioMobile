@@ -74,9 +74,9 @@ data class FolderDetailUiState(
         get() {
             val currentTab = selectedTab ?: return false
             return if (currentTab.isAllTab) {
-                tabs.any { !it.isAllTab && it.canLoadMore }
+                tabs.any { !it.isAllTab && it.canLoadMore && it.error == null }
             } else {
-                currentTab.canLoadMore
+                currentTab.canLoadMore && currentTab.error == null
             }
         }
 
@@ -256,12 +256,12 @@ object FolderDetailRepository {
 
         // If no sources, mark as done
         if (sources.isEmpty()) {
-            _uiState.value = _uiState.value.copy(isLoading = false)
+            _uiState.update { it.copy(isLoading = false) }
         }
     }
 
     fun selectTab(index: Int) {
-        _uiState.value = _uiState.value.copy(selectedTabIndex = index)
+        _uiState.update { it.copy(selectedTabIndex = index) }
     }
 
     fun clear() {
@@ -273,20 +273,18 @@ object FolderDetailRepository {
         _uiState.value = FolderDetailUiState()
     }
 
-    fun loadMoreSelectedTab() {
+    /** A source whose last page failed is only tried again when the user asks for it with [retry]. */
+    fun loadMoreSelectedTab(retry: Boolean = false) {
         val current = _uiState.value
         val selectedTab = current.selectedTab ?: return
-        if (selectedTab.isAllTab) {
-            current.tabs.forEachIndexed { index, tab ->
-                if (!tab.isAllTab && tab.canLoadMore && !tab.isLoading && !tab.isLoadingMore) {
-                    loadTabPage(index, reset = false)
-                }
+        val indices = if (selectedTab.isAllTab) current.tabs.indices.filterNot { current.tabs[it].isAllTab } else listOf(current.selectedTabIndex)
+        indices.forEach { index ->
+            val tab = current.tabs[index]
+            if (tab.isLoading || tab.isLoadingMore) return@forEach
+            when {
+                tab.error == null -> if (tab.canLoadMore && !retry) loadTabPage(index, reset = false)
+                retry -> loadTabPage(index, reset = !tab.canLoadMore)
             }
-            return
-        }
-
-        if (selectedTab.canLoadMore && !selectedTab.isLoading && !selectedTab.isLoadingMore) {
-            loadTabPage(current.selectedTabIndex, reset = false)
         }
     }
 
@@ -402,9 +400,11 @@ object FolderDetailRepository {
         loadJobs[index] = job
     }
 
-    private fun rebuildAllTab() {
-        val current = _uiState.value
-        if (!current.showAllTab) return
+    private fun rebuildAllTab() = _uiState.update { it.withAllTabRebuilt() }
+
+    private fun FolderDetailUiState.withAllTabRebuilt(): FolderDetailUiState {
+        val current = this
+        if (!current.showAllTab) return current
         val sourceTabs = current.tabs.filter { !it.isAllTab }
 
         // Round-robin merge
@@ -435,10 +435,10 @@ object FolderDetailRepository {
                 items = merged,
                 isLoading = hasInitialLoads,
                 isLoadingMore = hasLoadMore,
-                error = errorMessage.takeIf { merged.isEmpty() },
+                error = errorMessage,
             )
         }
-        _uiState.value = current.copy(tabs = updatedTabs)
+        return current.copy(tabs = updatedTabs)
     }
 
     fun getCatalogSectionsForRows(): List<HomeCatalogSection> {

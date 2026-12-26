@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
-import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,11 +20,13 @@ import androidx.compose.ui.unit.sp
 import com.nuvio.app.core.network.NetworkCondition
 import com.nuvio.app.core.ui.NuvioDropdownChip
 import com.nuvio.app.core.ui.NuvioDropdownOption
+import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioNetworkOfflineCard
+import com.nuvio.app.features.catalog.CatalogRetryFooter
 import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import com.nuvio.app.features.home.components.PosterGridRow
 import com.nuvio.app.features.home.components.PosterGridSkeletonRow
-import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -114,6 +115,8 @@ internal fun LazyListScope.discoverContent(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
+            } else if (state.errorMessage != null && state.canLoadMore) {
+                item { CatalogRetryFooter(onRetry = SearchRepository::loadMoreDiscover) }
             }
         }
     }

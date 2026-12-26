@@ -1,5 +1,6 @@
 package com.nuvio.app.features.collection
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,8 +14,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -49,7 +50,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,7 +61,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.animation.core.animateDpAsState
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.NuvioPrimaryButton
@@ -66,8 +68,8 @@ import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.NuvioSectionLabel
 import com.nuvio.app.core.ui.NuvioSurfaceCard
-import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.ui.PlatformBackHandler
+import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.trakt.TraktPublicListSearchResult
 import nuvio.composeapp.generated.resources.*
@@ -1313,25 +1315,25 @@ private fun TmdbSourcePickerScreen(
                                     }
                                 },
                             )
-                            TmdbFilterField(
+                            TmdbDecimalFilterField(
                                 label = stringResource(Res.string.collections_editor_tmdb_rating_min),
                                 helper = stringResource(Res.string.collections_editor_tmdb_rating_helper),
-                                value = state.tmdbFilters.voteAverageGte?.toString().orEmpty(),
+                                value = state.tmdbFilters.voteAverageGte,
                                 placeholder = stringResource(Res.string.collections_editor_tmdb_rating_min_placeholder),
                                 onValueChange = { value ->
                                     CollectionEditorRepository.updateTmdbFilters {
-                                        it.copy(voteAverageGte = value.toDoubleOrNull())
+                                        it.copy(voteAverageGte = value)
                                     }
                                 },
                             )
-                            TmdbFilterField(
+                            TmdbDecimalFilterField(
                                 label = stringResource(Res.string.collections_editor_tmdb_rating_max),
                                 helper = stringResource(Res.string.collections_editor_tmdb_rating_helper),
-                                value = state.tmdbFilters.voteAverageLte?.toString().orEmpty(),
+                                value = state.tmdbFilters.voteAverageLte,
                                 placeholder = stringResource(Res.string.collections_editor_tmdb_rating_max_placeholder),
                                 onValueChange = { value ->
                                     CollectionEditorRepository.updateTmdbFilters {
-                                        it.copy(voteAverageLte = value.toDoubleOrNull())
+                                        it.copy(voteAverageLte = value)
                                     }
                                 },
                             )
@@ -2607,4 +2609,30 @@ private fun GenrePickerOptionRow(
             )
         }
     }
+}
+
+/** Keeps what is typed, such as "7.", while passing on the number it stands for. */
+@Composable
+private fun TmdbDecimalFilterField(
+    label: String,
+    helper: String,
+    value: Double?,
+    placeholder: String,
+    onValueChange: (Double?) -> Unit,
+) {
+    fun parse(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
+    var text by remember { mutableStateOf(value?.toString().orEmpty()) }
+    LaunchedEffect(value) {
+        if (parse(text) != value) text = value?.toString().orEmpty()
+    }
+    TmdbFilterField(
+        label = label,
+        helper = helper,
+        value = text,
+        placeholder = placeholder,
+        onValueChange = { typed ->
+            text = typed
+            onValueChange(parse(typed))
+        },
+    )
 }

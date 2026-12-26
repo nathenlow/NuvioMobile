@@ -26,6 +26,7 @@ internal actual object PlatformLocalAccountDataCleaner {
     private val profileScopedBaseKeys = listOf(
         "episode_shuffle",
         "catalog_settings_payload",
+        "catalog_settings_sync_marker",
         "discover_catalog_key",
         "continue_watching_preferences_payload",
         "poster_card_style_payload",
@@ -72,6 +73,7 @@ internal actual object PlatformLocalAccountDataCleaner {
         "pending_watch_progress_source",
         "collection_mobile_settings_payload",
         "collections_payload",
+        "collections_sync_marker",
     )
 
     actual fun wipeProfile(profileId: Int) {

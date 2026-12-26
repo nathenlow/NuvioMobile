@@ -4,12 +4,14 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.sync.DocumentSyncMarker
 import com.nuvio.app.core.sync.HOME_CATALOG_SHARED_SYNC_PLATFORM
 import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.features.profiles.ProfileRepository
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -95,12 +97,21 @@ object HomeCatalogSettingsSyncService {
             val pullToken = currentPullToken(profileId) ?: return
             val localPayload = HomeCatalogSettingsRepository.exportToSyncPayload()
             val remoteBlob = fetchRemoteBlob(profileId)
+            if (currentPullToken() != pullToken) return
             cachedSharedSettings = CachedSharedSettings(
                 token = pullToken,
                 settingsJson = remoteBlob?.settingsJson ?: buildJsonObject { },
             )
             val remotePayload = remoteBlob?.let { blob ->
                 decodePayloadPreservingLocalDefaults(blob.settingsJson, localPayload)
+            }
+
+            val marker = marker(profileId)
+            if (marker.unsent && marker.syncedUserId == pullToken.userId) {
+                log.i { "pullFromServer — sending local changes the server never got" }
+                markInitialPullComplete(pullToken)
+                pushToRemote(pullToken, HomeCatalogSettingsRepository.exportToSyncPayload())
+                return
             }
 
             if (remoteBlob == null) {
@@ -127,28 +138,33 @@ object HomeCatalogSettingsSyncService {
             markInitialPullComplete(pullToken)
         }.onFailure { e ->
             isSyncingFromRemote = false
+            if (e is CancellationException) throw e
             log.e(e) { "pullFromServer — FAILED" }
         }
     }
 
+    /** Sends the user's change of the Home layout, or keeps it for the next sync. */
     fun triggerPush() {
+        if (isSyncingFromRemote) return
+        val profileId = ProfileRepository.activeProfileId
+        saveMarker(profileId, marker(profileId).copy(unsent = true))
         val requestedToken = currentPullToken()
         if (requestedToken == null || !hasCompletedInitialPull(requestedToken)) {
             log.d { "triggerPush — skipped before initial home catalog pull completed" }
             return
         }
+        // Taken now, as the profile may be switched before it is sent.
+        val payload = HomeCatalogSettingsRepository.exportToSyncPayload()
         pushJob?.cancel()
         pushJob = scope.launch {
             delay(500)
-            if (isSyncingFromRemote) return@launch
-            if (currentPullToken() != requestedToken) return@launch
-            pushToRemote(requestedToken)
+            if (currentPullToken(requestedToken.profileId) != requestedToken) return@launch
+            pushToRemote(requestedToken, payload)
         }
     }
 
-    private suspend fun pushToRemote(token: PullToken) {
+    private suspend fun pushToRemote(token: PullToken, payload: SyncHomeCatalogPayload) {
         runCatching {
-            val payload = HomeCatalogSettingsRepository.exportToSyncPayload()
             val jsonElement = mergedSharedPayloadJson(token, payload)
 
             val params = buildJsonObject {
@@ -159,8 +175,12 @@ object HomeCatalogSettingsSyncService {
             }
             SupabaseProvider.client.postgrest.rpc("sync_push_home_catalog_settings", params)
             cachedSharedSettings = CachedSharedSettings(token = token, settingsJson = jsonElement)
+            val changedMeanwhile = ProfileRepository.activeProfileId == token.profileId &&
+                HomeCatalogSettingsRepository.exportToSyncPayload() != payload
+            saveMarker(token.profileId, DocumentSyncMarker(syncedUserId = token.userId, unsent = changedMeanwhile))
             log.d { "pushToRemote — success" }
         }.onFailure { e ->
+            if (e is CancellationException) throw e
             log.e(e) { "pushToRemote — FAILED" }
         }
     }
@@ -179,7 +199,21 @@ object HomeCatalogSettingsSyncService {
 
     private fun markInitialPullComplete(token: PullToken) {
         completedInitialPull = token
+        val marker = marker(token.profileId)
+        // Changes made before this account's layout was ever read here give way to it.
+        saveMarker(
+            token.profileId,
+            DocumentSyncMarker(
+                syncedUserId = token.userId,
+                unsent = marker.unsent && marker.syncedUserId == token.userId,
+            ),
+        )
     }
+
+    private fun marker(profileId: Int) = DocumentSyncMarker.decode(HomeCatalogSettingsStorage.loadSyncMarker(profileId))
+
+    private fun saveMarker(profileId: Int, marker: DocumentSyncMarker) =
+        HomeCatalogSettingsStorage.saveSyncMarker(profileId, marker.encode())
 
     private fun applyRemotePayload(
         payload: SyncHomeCatalogPayload,

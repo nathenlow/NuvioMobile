@@ -622,7 +622,7 @@ object SearchRepository {
                     _discoverUiState.value = latest.copy(
                         items = if (reset) emptyList() else latest.items,
                         isLoading = false,
-                        nextSkip = null,
+                        nextSkip = if (reset) null else latest.nextSkip,
                         emptyStateReason = DiscoverEmptyStateReason.RequestFailed,
                         errorMessage = error.message ?: getString(Res.string.discover_empty_load_failed_message),
                     )

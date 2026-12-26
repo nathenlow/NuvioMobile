@@ -172,7 +172,7 @@ fun SearchScreen(
         }
     }
 
-    ScreenActivityEffect(listState, query, discoverUiState.canLoadMore, discoverUiState.isLoading) { screenActive ->
+    ScreenActivityEffect(listState, query, discoverUiState.canLoadMore, discoverUiState.isLoading, discoverUiState.errorMessage) { screenActive ->
         if (!screenActive || query.isNotBlank()) return@ScreenActivityEffect
 
         snapshotFlow { listState.layoutInfo }
@@ -181,7 +181,7 @@ fun SearchScreen(
                 lastVisible >= layoutInfo.totalItemsCount - 4
             }
             .distinctUntilChanged()
-            .filter { it && discoverUiState.canLoadMore && !discoverUiState.isLoading }
+            .filter { it && discoverUiState.canLoadMore && !discoverUiState.isLoading && discoverUiState.errorMessage == null }
             .collect {
                 SearchRepository.loadMoreDiscover()
             }
