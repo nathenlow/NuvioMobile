@@ -23,6 +23,10 @@ internal data class StoredWatchProgressPayload(
     val deltaCursorEventId: Long = 0L,
     val deltaInitialized: Boolean = false,
     val dirtyProgressKeys: Set<String> = emptySet(),
+    /** Removed here, not yet on the server. Last updated at the time they were removed. */
+    val pendingDeletes: List<WatchProgressEntry> = emptyList(),
+    /** Played here while a tracker is the progress source, and not seen in its answers yet. */
+    val unconfirmedProgressKeys: Set<String> = emptySet(),
 )
 
 internal object WatchProgressCodec {
@@ -66,16 +70,23 @@ internal object WatchProgressCodec {
         deltaInitialized: Boolean,
         dirtyProgressKeys: Set<String> = emptySet(),
     ): String =
-        json.encodeToString(
+        encodePayload(
             StoredWatchProgressPayload(
-                entries = entries
-                    .newestByProgressKey()
-                    .values
-                    .sortedWith(watchProgressEntryFreshnessComparator.reversed()),
+                entries = entries.toList(),
                 lastSuccessfulPushEpochMs = lastSuccessfulPushEpochMs,
                 deltaCursorEventId = deltaCursorEventId,
                 deltaInitialized = deltaInitialized,
                 dirtyProgressKeys = dirtyProgressKeys,
+            ),
+        )
+
+    fun encodePayload(payload: StoredWatchProgressPayload): String =
+        json.encodeToString(
+            payload.copy(
+                entries = payload.entries
+                    .newestByProgressKey()
+                    .values
+                    .sortedWith(watchProgressEntryFreshnessComparator.reversed()),
             ),
         )
 }

@@ -49,6 +49,8 @@ internal data class StoredWatchedPayload(
     val deltaCursorEventId: Long = 0L,
     val deltaInitialized: Boolean = false,
     val dirtyWatchedKeys: Set<String> = emptySet(),
+    /** Removed here, not yet on the server. Marked at the time they were removed. */
+    val pendingDeletes: List<WatchedItem> = emptyList(),
     val providerPayloads: Map<String, StoredProviderWatchedPayload> = emptyMap(),
 )
 

@@ -3,16 +3,17 @@ package com.nuvio.app.features.trakt
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.RawHttpResponse
 import com.nuvio.app.features.addons.httpRequestRaw
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.tracking.TrackingRefreshIntent
 import com.nuvio.app.features.watched.WatchedItem
 import com.nuvio.app.features.watched.normalizeWatchedMarkedAtEpochMs
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlin.time.Instant
 
 private const val TRAKT_API_URL = "https://api.trakt.tv"
 
@@ -29,8 +30,9 @@ internal object TraktHistoryService {
     }
 
     internal var http = TraktWriteHttp { method, url, headers, body ->
-        httpRequestRaw(method = method, url = url, headers = headers, body = body)
+        TraktWriteGate.shared.send { httpRequestRaw(method = method, url = url, headers = headers, body = body) }
     }
+    internal var isAuthenticated: () -> Boolean = { TraktAuthRepository.isAuthenticated.value }
     internal var headers: suspend () -> Map<String, String>? = { TraktAuthRepository.authorizedHeaders() }
     internal var traktEpisode: suspend (WatchedItem) -> TraktEpisodeResolution = { item ->
         TraktEpisodeMappingService.resolveTraktEpisode(
@@ -46,13 +48,34 @@ internal object TraktHistoryService {
     }
     internal var now: () -> Long = TraktPlatformClock::nowEpochMs
 
-    suspend fun addToHistory(items: Collection<WatchedItem>) {
-        val resolved = resolveTargets(items)
+    suspend fun addToHistory(items: Collection<WatchedItem>, profileId: Int = ProfileRepository.activeProfileId) {
+        TraktHistoryOutbox.discard(profileId, items)
+        val failed = add(profileId, items, skipWatched = items.size > 1)
+        TraktHistoryOutbox.queue(profileId, failed, remove = false)
+    }
+
+    suspend fun removeFromHistory(items: Collection<WatchedItem>, profileId: Int = ProfileRepository.activeProfileId) {
+        TraktHistoryOutbox.discard(profileId, items)
+        val failed = remove(profileId, items)
+        TraktHistoryOutbox.queue(profileId, failed, remove = true)
+    }
+
+    /** Sends writes that failed before. Returns those that failed again. */
+    internal suspend fun sendAgain(profileId: Int, items: List<WatchedItem>, remove: Boolean): List<WatchedItem> =
+        // The first attempt may have got through without its answer reaching the app.
+        if (remove) remove(profileId, items) else add(profileId, items, skipWatched = true)
+
+    private suspend fun add(profileId: Int, items: Collection<WatchedItem>, skipWatched: Boolean): List<WatchedItem> {
+        val (resolved, unresolved) = resolveTargets(items)
         if (resolved.size < items.size) TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
-        val targets = if (items.size > 1) resolved.withoutWatchedEpisodes() else resolved
-        if (targets.isEmpty()) return
+        val targets = if (skipWatched) resolved.withoutWatchedEpisodes() else resolved
+        if (targets.isEmpty()) return unresolved
         val body = json.encodeToString(TraktHistoryRequestDto.from(targets, withWatchedAt = true))
-        val response = post("/sync/history", body) ?: return
+        val response = when (val answer = post("/sync/history", body, profileId)) {
+            is WriteAnswer.Answered -> answer.response
+            WriteAnswer.TryLater -> return unresolved + targets.map { it.item }
+            WriteAnswer.Dropped -> return unresolved
+        }
         val result = response.decode<TraktHistoryResultDto>()
         val added = result?.added
         val confirmed = response.status in 200..299 && result?.notFound.isEmpty() &&
@@ -60,7 +83,7 @@ internal object TraktHistoryService {
         if (!confirmed) {
             log.w { "Trakt did not confirm the watched items (${response.status})" }
             TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
-            return
+            return unresolved
         }
         commitAndRefresh(
             TraktMutationReceipt.HistoryAdded(
@@ -69,14 +92,19 @@ internal object TraktHistoryService {
                 watchedAtMs = targets.maxOf { it.watchedAtMs },
             ),
         )
+        return unresolved
     }
 
-    suspend fun removeFromHistory(items: Collection<WatchedItem>) {
-        val targets = resolveTargets(items)
+    private suspend fun remove(profileId: Int, items: Collection<WatchedItem>): List<WatchedItem> {
+        val (targets, unresolved) = resolveTargets(items)
         if (targets.size < items.size) TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
-        if (targets.isEmpty()) return
+        if (targets.isEmpty()) return unresolved
         val body = json.encodeToString(TraktHistoryRequestDto.from(targets, withWatchedAt = false))
-        val response = post("/sync/history/remove", body) ?: return
+        val response = when (val answer = post("/sync/history/remove", body, profileId)) {
+            is WriteAnswer.Answered -> answer.response
+            WriteAnswer.TryLater -> return unresolved + targets.map { it.item }
+            WriteAnswer.Dropped -> return unresolved
+        }
         val result = response.decode<TraktHistoryResultDto>()
         val deleted = result?.deleted
         val confirmed = response.status in 200..299 && result?.notFound.isEmpty() &&
@@ -84,7 +112,7 @@ internal object TraktHistoryService {
         if (!confirmed) {
             log.w { "Trakt did not confirm removing the watched items (${response.status})" }
             TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
-            return
+            return unresolved
         }
         commitAndRefresh(
             TraktMutationReceipt.HistoryRemoved(
@@ -92,9 +120,11 @@ internal object TraktHistoryService {
                 shows = targets.showReceipts(),
             ),
         )
+        return unresolved
     }
 
     suspend fun removePlayback(contentId: String, season: Int?, episode: Int?) {
+        val profileId = ProfileRepository.activeProfileId
         TraktSyncRepository.refresh(TrackingRefreshIntent.INVALIDATED)
         val target = parseTraktContentIds(contentId).toSyncIds() ?: return
         val canonical = traktCanonicalContentId(contentId)
@@ -123,6 +153,7 @@ internal object TraktHistoryService {
             movieMatch || showMatch
         }
         val authorization = headers() ?: return
+        if (ProfileRepository.activeProfileId != profileId) return
         val removed = linkedSetOf<Long>()
         matches.forEach { item ->
             if (item.id <= 0L) return@forEach
@@ -136,7 +167,7 @@ internal object TraktHistoryService {
             }
             if (response != null && (response.status in 200..299 || response.status == 404)) removed += item.id
         }
-        if (removed.isNotEmpty()) commitAndRefresh(TraktMutationReceipt.PlaybackRemoved(removed))
+        if (removed.isNotEmpty() && ProfileRepository.activeProfileId == profileId) commitAndRefresh(TraktMutationReceipt.PlaybackRemoved(removed))
     }
 
     private suspend fun commitAndRefresh(receipt: TraktMutationReceipt) {
@@ -144,16 +175,33 @@ internal object TraktHistoryService {
         TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
     }
 
-    private suspend fun post(path: String, body: String): RawHttpResponse? {
-        val authorization = headers() ?: return null
+    private sealed interface WriteAnswer {
+        data class Answered(val response: RawHttpResponse) : WriteAnswer
+        data object TryLater : WriteAnswer
+        data object Dropped : WriteAnswer
+    }
+
+    private suspend fun post(path: String, body: String, profileId: Int): WriteAnswer {
+        val authorization = headers()
+        // Finding the episodes takes a while: these headers may belong to the next profile's account.
+        if (ProfileRepository.activeProfileId != profileId) return WriteAnswer.TryLater
+        if (authorization == null) return if (isAuthenticated()) WriteAnswer.TryLater else WriteAnswer.Dropped
         return try {
-            http.send("POST", "$TRAKT_API_URL$path", jsonHeaders(authorization), body)
+            val response = http.send("POST", "$TRAKT_API_URL$path", jsonHeaders(authorization), body)
+            when {
+                response.isTemporaryTraktFailure() -> {
+                    log.w { "Trakt history request failed (${response.status})" }
+                    WriteAnswer.TryLater
+                }
+                // It was written, but the state on screen is no longer this profile's.
+                ProfileRepository.activeProfileId != profileId -> WriteAnswer.Dropped
+                else -> WriteAnswer.Answered(response)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             log.w { "Trakt history request failed: ${error.message}" }
-            TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
-            null
+            WriteAnswer.TryLater
         }
     }
 
@@ -168,25 +216,32 @@ internal object TraktHistoryService {
         }
     }
 
-    private suspend fun resolveTargets(items: Collection<WatchedItem>): List<TraktHistoryTarget> =
-        items.mapNotNull { item ->
+    /** The items Trakt can take, and those whose episode could not be looked up just now. */
+    private suspend fun resolveTargets(
+        items: Collection<WatchedItem>,
+    ): Pair<List<TraktHistoryTarget>, List<WatchedItem>> {
+        val unresolved = mutableListOf<WatchedItem>()
+        val targets = items.mapNotNull { item ->
             val type = item.type.trim().lowercase()
             val isMovie = type == "movie" || type == "film"
             if (!isMovie && (item.season == null || item.episode == null)) return@mapNotNull null
             val ids = resolveIds(item, if (isMovie) "movie" else "series") ?: return@mapNotNull null
             val media = TraktSyncMedia(ids, item.name.takeIf(String::isNotBlank), extractTraktYear(item.releaseInfo))
             val watchedAtMs = normalizeWatchedMarkedAtEpochMs(item.markedAtEpochMs).takeIf { it >= 10_000_000_000L } ?: now()
-            if (isMovie) return@mapNotNull TraktHistoryTarget(media, null, watchedAtMs)
+            if (isMovie) return@mapNotNull TraktHistoryTarget(media, null, watchedAtMs, item)
             val episode = when (val resolution = traktEpisode(item)) {
                 TraktEpisodeResolution.Unchanged -> item.season!! to item.episode!!
                 is TraktEpisodeResolution.Mapped -> resolution.entry.season to resolution.entry.episode
                 TraktEpisodeResolution.Unavailable -> {
                     log.w { "Skipping ${item.id} S${item.season}E${item.episode}: its Trakt episode is unknown" }
+                    unresolved += item
                     return@mapNotNull null
                 }
             }
-            TraktHistoryTarget(media, episode, watchedAtMs)
+            TraktHistoryTarget(media, episode, watchedAtMs, item)
         }
+        return targets to unresolved
+    }
 
     private suspend fun resolveIds(item: WatchedItem, type: String): TraktSyncIds? {
         val ids = parseTraktContentIds(item.id).toSyncIds()
@@ -208,6 +263,7 @@ internal data class TraktHistoryTarget(
     val media: TraktSyncMedia,
     val episode: Pair<Int, Int>?,
     val watchedAtMs: Long,
+    val item: WatchedItem,
 )
 
 internal fun TraktExternalIds.toSyncIds(): TraktSyncIds? =

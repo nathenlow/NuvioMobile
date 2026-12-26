@@ -214,6 +214,7 @@ internal object TraktSyncRepository : TrackingProfileStore {
         if (isCurrent(profileId, generation)) {
             _projection.value = projection
             _state.value = TraktSyncState(snapshot = stored, hasLoaded = true)
+            scope.launch { TraktHistoryOutbox.sendPending(profileId) }
         }
     }
 

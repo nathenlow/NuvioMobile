@@ -46,7 +46,7 @@ private const val BASE_URL = "https://api.trakt.tv"
 private const val WATCHLIST_KEY = "trakt:watchlist"
 private const val PERSONAL_LIST_PREFIX = "trakt:list:"
 private const val LIST_FETCH_CONCURRENCY = 3
-private const val TRAKT_PAGE_LIMIT = 1_000
+private const val TRAKT_PAGE_LIMIT = 250
 private const val SNAPSHOT_CACHE_TTL_MS = 60_000L
 private const val FULL_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1_000L
 private const val FORCE_REFRESH_DEDUP_MS = 10_000L
@@ -92,7 +92,8 @@ object TraktLibraryRepository {
     private var storedContent: Triple<List<TraktListTab>, Map<String, List<LibraryItem>>, TraktLibraryMarkers>? = null
     internal var storage: TraktLibraryPayloadStore = PlatformTraktLibraryPayloadStore
     internal var http = TraktWriteHttp { method, url, headers, body ->
-        httpRequestRaw(method = method, url = url, headers = headers, body = body, followRedirects = true)
+        val request = suspend { httpRequestRaw(method = method, url = url, headers = headers, body = body, followRedirects = true) }
+        if (method == "GET") request() else TraktWriteGate.shared.send(request)
     }
     internal var headers: suspend () -> Map<String, String>? = { TraktAuthRepository.authorizedHeaders() }
     internal var isAuthenticated: () -> Boolean = { TraktAuthRepository.isAuthenticated.value }
@@ -806,8 +807,10 @@ object TraktLibraryRepository {
             val pageItems = json.decodeFromString<List<TraktListItemDto>>(response.body)
             items.addAll(pageItems)
 
-            val pageCount = response.headerInt("x-pagination-page-count") ?: page
-            if (page >= pageCount || pageItems.size < TRAKT_PAGE_LIMIT) break
+            // Trakt may return fewer items per page than asked for, so its page count decides.
+            val pageCount = response.headerInt("x-pagination-page-count")
+            val isLastPage = pageCount?.let { page >= it } ?: (pageItems.size < TRAKT_PAGE_LIMIT)
+            if (isLastPage || pageItems.isEmpty()) break
             page += 1
         }
 

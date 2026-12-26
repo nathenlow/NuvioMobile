@@ -195,9 +195,7 @@ import com.nuvio.app.features.updater.AppUpdaterPlatform
 import com.nuvio.app.features.updater.rememberAppUpdaterController
 import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.usenet.UsenetRepository
-import com.nuvio.app.features.watched.WatchHistoryRepository
 import com.nuvio.app.features.watched.WatchedRepository
-import com.nuvio.app.features.watched.containsWatchHistoryTitle
 import com.nuvio.app.features.watching.application.WatchingActions
 import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.features.watching.application.canMarkWatched
