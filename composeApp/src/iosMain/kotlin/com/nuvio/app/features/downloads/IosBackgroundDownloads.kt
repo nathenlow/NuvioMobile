@@ -189,7 +189,9 @@ internal object IosBackgroundDownloads {
         }
 
         writeText(statePath(fileName, "item"), json.encodeToString(request.item))
-        val alreadyRunningOrWaiting = exists(statePath(fileName, "active")) || exists(statePath(fileName, "queued"))
+        // One that is still being paused starts again from the line, once its pause is complete.
+        val running = exists(statePath(fileName, "active")) && !exists(statePath(fileName, "pausing"))
+        val alreadyRunningOrWaiting = running || exists(statePath(fileName, "queued"))
         if (!alreadyRunningOrWaiting) writeText(statePath(fileName, "queued"), nextQueueOrder().toString())
         requestPump()
     }
@@ -248,6 +250,9 @@ internal object IosBackgroundDownloads {
     }
 
     private fun pump(allTasks: List<NSURLSessionDownloadTask>) {
+        // The app was closed in the middle of a pause: it counts as paused.
+        for (name in markerNames("pausing")) if (name !in pausesInFlight.value) endPause(name)
+        val pausing = markerNames("pausing").toSet()
         val live = allTasks.filter {
             it.taskDescription != null &&
                 (it.state == NSURLSessionTaskStateRunning || it.state == NSURLSessionTaskStateSuspended)
@@ -264,7 +269,7 @@ internal object IosBackgroundDownloads {
 
         // A download marked as running whose task is gone (the system dropped it) goes back in line.
         for (name in markerNames("active")) {
-            if (name in liveNames) continue
+            if (name in liveNames || name in pausing) continue
             if (readOutcome(name, "done") != null || readOutcome(name, "failed") != null) continue
             removePathIfExists(statePath(name, "active"))
             if (exists(statePath(name, "item")) && !exists(statePath(name, "queued"))) {
@@ -276,6 +281,7 @@ internal object IosBackgroundDownloads {
             .coerceIn(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS)
         var running = liveNames.size
         val waiting = markerNames("queued")
+            .filterNot { it in pausing }
             .map { it to (readOutcome(it, "queued")?.trim()?.toLongOrNull() ?: Long.MAX_VALUE) }
             .sortedBy { it.second }
         for ((name, _) in waiting) {
@@ -442,6 +448,10 @@ internal object IosBackgroundDownloads {
     /** Pauses a download, keeping what was received so it can carry on later. */
     fun pause(fileName: String) {
         updateMap(callbacks) { it - fileName }
+        // iOS takes a moment to hand over what was received. Until then the download is neither
+        // running nor free to start, or it would be started a second time or lost from the line.
+        updateMap(pausesInFlight) { it + (fileName to Unit) }
+        writeText(statePath(fileName, "pausing"), "1")
         removePathIfExists(statePath(fileName, "queued"))
         session.getTasksWithCompletionHandler { _, _, downloadTasks ->
             val task = downloadTasks.orEmpty().filterIsInstance<NSURLSessionDownloadTask>().firstOrNull {
@@ -449,17 +459,28 @@ internal object IosBackgroundDownloads {
                     (it.state == NSURLSessionTaskStateRunning || it.state == NSURLSessionTaskStateSuspended)
             }
             if (task == null) {
-                removePathIfExists(statePath(fileName, "active"))
+                endPause(fileName)
                 requestPump()
                 return@getTasksWithCompletionHandler
             }
             task.cancelByProducingResumeData { data ->
-                if (data != null) data.writeToFile(statePath(fileName, "resume"), true)
-                removePathIfExists(statePath(fileName, "active"))
+                // Without its item file the download was removed meanwhile, and nothing is kept.
+                if (data != null && exists(statePath(fileName, "item"))) {
+                    data.writeToFile(statePath(fileName, "resume"), true)
+                }
+                endPause(fileName)
                 // Its slot is free: the next download in line can start.
                 requestPump()
             }
         }
+    }
+
+    private val pausesInFlight = AtomicReference<Map<String, Unit>>(emptyMap())
+
+    private fun endPause(fileName: String) {
+        removePathIfExists(statePath(fileName, "active"))
+        removePathIfExists(statePath(fileName, "pausing"))
+        updateMap(pausesInFlight) { it - fileName }
     }
 
     /** Stops a download for good and forgets everything kept for it. */
@@ -565,7 +586,7 @@ internal object IosBackgroundDownloads {
     private fun markActive(fileName: String) = writeText(statePath(fileName, "active"), "1")
 
     private fun clearState(fileName: String) {
-        listOf("active", "queued", "item", "resume", "done", "failed").forEach { removePathIfExists(statePath(fileName, it)) }
+        listOf("active", "queued", "pausing", "item", "resume", "done", "failed").forEach { removePathIfExists(statePath(fileName, it)) }
     }
 
     private fun readOutcome(fileName: String, kind: String): String? =

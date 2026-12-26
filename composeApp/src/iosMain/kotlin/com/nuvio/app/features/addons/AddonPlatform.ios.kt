@@ -2,7 +2,6 @@ package com.nuvio.app.features.addons
 
 import com.nuvio.app.core.build.appUserAgent
 import io.ktor.client.HttpClient
-import io.ktor.client.call.body
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.defaultRequest
@@ -10,15 +9,18 @@ import io.ktor.client.request.accept
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
-import io.ktor.client.request.request
+import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.runBlocking
+import kotlinx.io.readByteArray
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.network_empty_response_body
 import nuvio.composeapp.generated.resources.network_request_failed_http
@@ -87,6 +89,9 @@ private val addonHttpClient = HttpClient(Darwin) {
         header(HttpHeaders.UserAgent, appUserAgent)
     }
 }
+
+/** For plugins that read a redirect themselves instead of following it. */
+private val addonHttpClientWithoutRedirects = addonHttpClient.config { followRedirects = false }
 
 actual suspend fun httpGetText(url: String): String =
     addonHttpClient
@@ -178,8 +183,8 @@ actual suspend fun httpRequestRaw(
     maxResponseBodyBytes: Int,
     bodyBytes: ByteArray?,
 ): RawHttpResponse =
-    addonHttpClient
-        .request {
+    (if (followRedirects) addonHttpClient else addonHttpClientWithoutRedirects)
+        .prepareRequest {
             url(url)
             this.method = HttpMethod.parse(method.uppercase())
             headers.forEach { (key, value) ->
@@ -189,9 +194,11 @@ actual suspend fun httpRequestRaw(
                 setBody(bodyBytes ?: body)
             }
         }
-        .let { response ->
-            val receivedBytes = response.body<ByteArray>()
-            val limitedBytes = receivedBytes.copyOf(minOf(receivedBytes.size, maxResponseBodyBytes.coerceAtLeast(0)))
+        .execute { response ->
+            // One byte past the limit tells a cut answer from a complete one; the rest is never read.
+            val limit = maxResponseBodyBytes.coerceAtLeast(0)
+            val receivedBytes = response.bodyAsChannel().readRemaining(limit + 1L).readByteArray()
+            val limitedBytes = receivedBytes.copyOf(minOf(receivedBytes.size, limit))
             val decoded = limitedBytes.decodeToString()
             RawHttpResponse(
                 status = response.status.value,
