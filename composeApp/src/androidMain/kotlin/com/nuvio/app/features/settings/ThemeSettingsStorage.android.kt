@@ -1,14 +1,17 @@
 package com.nuvio.app.features.settings
 
+import android.app.LocaleManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import com.nuvio.app.core.storage.ProfileScopedKey
 import com.nuvio.app.core.sync.decodeSyncBoolean
 import com.nuvio.app.core.sync.decodeSyncString
 import com.nuvio.app.core.sync.encodeSyncBoolean
 import com.nuvio.app.core.sync.encodeSyncString
-import com.nuvio.app.core.storage.ProfileScopedKey
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -20,6 +23,7 @@ actual object ThemeSettingsStorage {
     private const val amoledEnabledKey = "amoled_enabled"
     private const val liquidGlassNativeTabBarEnabledKey = "liquid_glass_native_tab_bar_enabled"
     private const val selectedAppLanguageKey = "selected_app_language"
+    private const val LANGUAGE_IN_SYSTEM_KEY = "app_language_in_system"
     private const val NAV_BAR_STYLE_KEY = "nav_bar_style"
     private const val navBarGlowEnabledKey = "nav_bar_glow_enabled"
     private val profileScopedSyncKeys = listOf(
@@ -35,7 +39,27 @@ actual object ThemeSettingsStorage {
 
     fun initialize(context: Context) {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
-        applySelectedAppLanguage(loadSelectedAppLanguage() ?: AppLanguage.DEVICE.code)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !adoptSystemAppLanguage(context)) {
+            applySelectedAppLanguage(loadSelectedAppLanguage() ?: AppLanguage.DEVICE.code)
+        }
+        ThemeSettingsRepository.refreshAppLanguage()
+    }
+
+    /**
+     * Android 13 and later have their own language setting for each app, so what is set there counts.
+     * False when a language picked in the app still has to be handed over to the system once.
+     */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun adoptSystemAppLanguage(context: Context): Boolean {
+        val stored = preferences ?: return false
+        val locales = context.getSystemService(LocaleManager::class.java)?.applicationLocales ?: return false
+        val picked = loadSelectedAppLanguage()
+        val handedOver = stored.getBoolean(LANGUAGE_IN_SYSTEM_KEY, false)
+        stored.edit().putBoolean(LANGUAGE_IN_SYSTEM_KEY, true).apply()
+        if (locales.isEmpty && !handedOver && picked != null) return false
+        val language = AppLanguage.fromSystemTag(if (locales.isEmpty) null else locales[0].toLanguageTag())
+        if (picked != language.code) saveSelectedAppLanguage(language.code)
+        return true
     }
 
     actual fun loadSelectedTheme(profileId: Int): String? =
@@ -152,6 +176,5 @@ actual object ThemeSettingsStorage {
         payload.decodeSyncBoolean(amoledEnabledKey)?.let(::saveAmoledEnabled)
         payload.decodeSyncBoolean(liquidGlassNativeTabBarEnabledKey)?.let(::saveLiquidGlassNativeTabBarEnabled)
         payload.decodeSyncString(NAV_BAR_STYLE_KEY)?.let(::saveNavBarStyle)
-        applySelectedAppLanguage(loadSelectedAppLanguage() ?: AppLanguage.DEVICE.code)
     }
 }

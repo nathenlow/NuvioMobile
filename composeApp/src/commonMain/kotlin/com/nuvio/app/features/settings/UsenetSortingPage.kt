@@ -566,7 +566,8 @@ private fun RuleEditor(
                 label = stringResource(Res.string.usenet_ranking_score),
                 format = Int::toString,
                 parse = { text -> if (text.isBlank()) 0 else text.trim().toIntOrNull() },
-                keyboardType = KeyboardType.Number,
+                // Number keyboards have no minus sign, and a rule may take points away.
+                keyboardType = KeyboardType.Ascii,
                 onValue = { value -> onRule { it.copy(score = value) } },
             )
         } else {
@@ -631,8 +632,13 @@ private fun ConditionEditor(
                 UsenetChip(operatorLabel(operator), condition.operator == operator) { onCondition { it.copy(operator = operator) } }
             }
         }
-        EditorField(condition.value, { value -> onCondition { it.copy(value = value) } }, stringResource(Res.string.usenet_ranking_value),
-            keyboardType = if (condition.field in NUMERIC_FIELDS) KeyboardType.Decimal else KeyboardType.Text)
+        val numeric = condition.field in NUMERIC_FIELDS
+        EditorField(
+            value = condition.value,
+            onValueChange = { typed -> onCondition { it.copy(value = if (numeric) typed.replace(',', '.') else typed) } },
+            label = stringResource(Res.string.usenet_ranking_value),
+            keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text,
+        )
     }
 }
 

@@ -36,6 +36,11 @@ object UsenetRepository {
         load()
     }
 
+    /** Reads sources that could not be read again. */
+    fun retry() {
+        if (isSupported) load()
+    }
+
     fun onProfileChanged() {
         if (!isSupported) return
         load()

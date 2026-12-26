@@ -196,11 +196,16 @@ object SimklAuthRepository : TrackingAuthProvider {
      * Returns the cached plan, refetching `/users/settings` once when it is still unknown or does
      * not prove Pro/VIP. Used to validate the rewatch setting at the moment the user enables it.
      */
-    suspend fun ensurePlanLoaded(): String? {
-        authorizedAccessToken() ?: return storedState.accountType
-        if (isSimklRewatchPlanEligible(storedState.accountType)) return storedState.accountType
-        fetchAndStoreUserSettings()
-        return storedState.accountType
+    suspend fun ensurePlanLoaded(): String? = checkPlan().plan
+
+    /** [known] is false when Simkl could not be asked, which says nothing about the plan. */
+    class PlanCheck(val plan: String?, val known: Boolean)
+
+    suspend fun checkPlan(): PlanCheck {
+        authorizedAccessToken() ?: return PlanCheck(storedState.accountType, known = false)
+        if (isSimklRewatchPlanEligible(storedState.accountType)) return PlanCheck(storedState.accountType, known = true)
+        val known = fetchAndStoreUserSettings()
+        return PlanCheck(storedState.accountType, known)
     }
 
     /**

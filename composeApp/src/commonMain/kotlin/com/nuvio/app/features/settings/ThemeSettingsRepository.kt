@@ -87,7 +87,6 @@ object ThemeSettingsRepository {
         _liquidGlassNativeTabBarEnabled.value = liquidGlassEnabled
         NativeTabBridge.publishLiquidGlassEnabled(liquidGlassEnabled)
         val appLanguage = AppLanguage.fromCode(ThemeSettingsStorage.loadSelectedAppLanguage())
-        ThemeSettingsStorage.applySelectedAppLanguage(appLanguage.code)
         _selectedAppLanguage.value = appLanguage
         _navBarGlowEnabled.value = ThemeSettingsStorage.loadNavBarGlowEnabled() ?: true
         _navBarStyle.value = NavBarStyle.fromKey(ThemeSettingsStorage.loadNavBarStyle())
@@ -127,6 +126,11 @@ object ThemeSettingsRepository {
         _liquidGlassNativeTabBarEnabled.value = enabled
         ThemeSettingsStorage.saveLiquidGlassNativeTabBarEnabled(enabled)
         NativeTabBridge.publishLiquidGlassEnabled(enabled)
+    }
+
+    /** Picks up a language that was changed in the phone's own settings. */
+    fun refreshAppLanguage() {
+        if (hasLoaded) _selectedAppLanguage.value = AppLanguage.fromCode(ThemeSettingsStorage.loadSelectedAppLanguage())
     }
 
     fun setAppLanguage(language: AppLanguage) {

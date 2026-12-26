@@ -25,17 +25,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.LocalNuvioReorderSession
-import com.nuvio.app.core.ui.NuvioReorderableItem
 import com.nuvio.app.core.ui.NuvioActionLabel
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
+import com.nuvio.app.core.ui.NuvioReorderableItem
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.addons.AddonRepository
@@ -43,15 +43,15 @@ import com.nuvio.app.features.home.HomeCatalogSettingsItem
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.action_reset
-import nuvio.composeapp.generated.resources.layout_hide_unreleased
-import nuvio.composeapp.generated.resources.layout_hide_unreleased_sub
+import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.layout_catalog_type
 import nuvio.composeapp.generated.resources.layout_catalog_type_sub
+import nuvio.composeapp.generated.resources.layout_hide_unreleased
+import nuvio.composeapp.generated.resources.layout_hide_unreleased_sub
+import nuvio.composeapp.generated.resources.settings_homescreen_addon_catalog_count
 import nuvio.composeapp.generated.resources.settings_homescreen_empty_message
 import nuvio.composeapp.generated.resources.settings_homescreen_empty_title
-import nuvio.composeapp.generated.resources.settings_homescreen_addon_catalog_count
 import nuvio.composeapp.generated.resources.settings_homescreen_follow_addons_order
 import nuvio.composeapp.generated.resources.settings_homescreen_follow_addons_order_description
 import nuvio.composeapp.generated.resources.settings_homescreen_keep_home_focused
@@ -59,6 +59,7 @@ import nuvio.composeapp.generated.resources.settings_homescreen_limit_reached
 import nuvio.composeapp.generated.resources.settings_homescreen_load_failed_title
 import nuvio.composeapp.generated.resources.settings_homescreen_no_sources_selected
 import nuvio.composeapp.generated.resources.settings_homescreen_pin_to_move_toast
+import nuvio.composeapp.generated.resources.settings_homescreen_reset_message
 import nuvio.composeapp.generated.resources.settings_homescreen_section_catalogs
 import nuvio.composeapp.generated.resources.settings_homescreen_section_catalogs_collections
 import nuvio.composeapp.generated.resources.settings_homescreen_section_collections
@@ -186,13 +187,19 @@ internal fun LazyListScope.catalogsSettingsContent(
                 collectionCount > 0 -> stringResource(Res.string.settings_homescreen_section_collections)
                 else -> stringResource(Res.string.settings_homescreen_section_catalogs)
             }
+            val confirmReset = rememberConfirmation(
+                title = stringResource(Res.string.action_reset),
+                message = stringResource(Res.string.settings_homescreen_reset_message),
+                confirmText = stringResource(Res.string.action_reset),
+                onConfirmed = HomeCatalogSettingsRepository::resetToDefaults,
+            )
             SettingsSection(
                 title = sectionTitle,
                 isTablet = isTablet,
                 actions = {
                     NuvioActionLabel(
                         text = stringResource(Res.string.action_reset),
-                        onClick = HomeCatalogSettingsRepository::resetToDefaults,
+                        onClick = confirmReset,
                     )
                 },
             ) {

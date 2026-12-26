@@ -14,13 +14,14 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.text.CuesWithTiming
+import com.nuvio.app.core.storage.ProfileScopedKey
 import com.nuvio.app.features.audiosync.asr.AsrModel
+import com.nuvio.app.features.autosync.AutoSyncDetails
 import com.nuvio.app.features.autosync.AutoSyncMpvAudioFallback
 import com.nuvio.app.features.autosync.AutoSyncPreferencesRepository
+import com.nuvio.app.features.autosync.AutoSyncSegment
 import com.nuvio.app.features.autosync.AutoSyncState
 import com.nuvio.app.features.autosync.AutoSyncSubtitleCandidate
-import com.nuvio.app.features.autosync.AutoSyncDetails
-import com.nuvio.app.features.autosync.AutoSyncSegment
 import com.nuvio.app.features.autosync.AutoSyncSyncedSubtitle
 import com.nuvio.app.features.autosync.AutoSyncVia
 import com.nuvio.app.features.autosync.AutomaticSubtitleSync
@@ -29,6 +30,10 @@ import com.nuvio.app.features.player.PlayerPlaybackSnapshot
 import com.nuvio.app.features.player.PlayerSubtitleUtils
 import com.nuvio.app.features.player.SidecarSubtitleController
 import com.nuvio.app.features.player.parseSidecarTimedCuesRobust
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,10 +42,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 /** Android libmpv operations that [AudioSyncFallback] uses in spot-only mode. */
 internal interface MpvAudioSyncHost {
@@ -621,6 +622,11 @@ internal class AudioSyncFallback private constructor(
                 save = { key, value -> preferences.edit().putBoolean(key, value).apply() },
                 loadString = { key -> preferences.getString(key, null) },
                 saveString = { key, value -> preferences.edit().putString(key, value).apply() },
+                earlierChoice = {
+                    val earlier = appContext.getSharedPreferences("nuvio_autosync_settings", Context.MODE_PRIVATE)
+                    val key = ProfileScopedKey.of("auto_sync_audio_fallback")
+                    if (earlier.contains(key)) earlier.getBoolean(key, false) else null
+                },
             )
             AsrModel.initialize(appContext)
         }

@@ -94,7 +94,7 @@ internal fun PlexSignInSheet(
     DisposableEffect(flow) { onDispose { flow.close() } }
 
     NuvioModalBottomSheet(
-        onDismissRequest = { if (!state.busy) onDismiss() },
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
         Column(

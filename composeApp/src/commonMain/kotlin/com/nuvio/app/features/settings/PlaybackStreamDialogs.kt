@@ -171,9 +171,9 @@ internal fun StreamAutoPlayProviderSelectionDialog(
     onSelectionSaved: (Set<String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var selected by remember(selectedItems, items) {
-        mutableStateOf(selectedItems.intersect(items.toSet()))
-    }
+    var selected by remember(selectedItems) { mutableStateOf(selectedItems) }
+    // A chosen source that is not there now, such as an add-on that did not load, stays listed and chosen.
+    val options = remember(selectedItems, items) { (items + selectedItems).distinct() }
 
     DialogSurface(
         onDismissRequest = {
@@ -188,7 +188,7 @@ internal fun StreamAutoPlayProviderSelectionDialog(
             onClick = { selected = emptySet() },
         )
 
-        if (items.isEmpty()) {
+        if (options.isEmpty()) {
             Text(
                 text = stringResource(Res.string.settings_playback_no_items_available),
                 style = MaterialTheme.typography.bodySmall,
@@ -202,10 +202,10 @@ internal fun StreamAutoPlayProviderSelectionDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(
-                    count = items.size,
-                    key = { items[it] },
+                    count = options.size,
+                    key = { options[it] },
                 ) { index ->
-                    val item = items[index]
+                    val item = options[index]
                     val isSelected = item in selected
                     DialogOption(
                         text = item,

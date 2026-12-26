@@ -2756,4 +2756,8 @@
     <string name="downloads_condition_language_original">Original</string>
     <string name="downloads_condition_language_unstated">Not stated</string>
     <string name="downloads_condition_language_note">Read from the stream's name and description. Original is the language the title was made in, from TMDB. Not stated means the stream names no audio language.</string>
+    <string name="settings_debrid_formatter_replace_message">This replaces the name and description layouts you have now.</string>
+    <string name="settings_homescreen_reset_message">This puts back the default order, names and switches of your home rows.</string>
+    <string name="settings_meta_reset_message">This puts back the default order and switches of the details page.</string>
+    <string name="settings_tracking_simkl_plan_unknown">Simkl could not be reached to check your plan. Try again.</string>
 </resources>
