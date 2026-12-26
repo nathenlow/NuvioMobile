@@ -299,11 +299,23 @@ private struct ReloadState {
         case external(source: String, title: String?, language: String?)
     }
 
-    var position: Double
+    var position: Double {
+        didSet { isMoved = true }
+    }
+    /// Skipped to another position after the file started to open.
+    private(set) var isMoved = false
     let audioId: String?
     let subtitle: Subtitle
-    /// The file is open and the seek to `position` is on its way.
+    /// Whether to play on, as far as Play and Pause were pressed since.
+    var isPlaying = true
+    /// The file is open, and the first frame is on its way.
     var isOpen = false
+
+    /// What mpv should select on its own. An external subtitle is added once the file is open.
+    var subtitleId: String {
+        if case .embedded(let id) = subtitle { return id }
+        return "no"
+    }
 }
 
 // MARK: - MPV Player View Controller
@@ -728,7 +740,7 @@ final class MPVPlayerViewController: UIViewController {
         startLoad(request)
     }
 
-    private func startLoad(_ request: PendingLoadRequest) {
+    private func startLoad(_ request: PendingLoadRequest, resuming state: ReloadState? = nil) {
         guard mpv != nil else { return }
         layoutMetalLayer()
         clearPlaybackError()
@@ -742,8 +754,14 @@ final class MPVPlayerViewController: UIViewController {
         isFileLoaded = false
         trackSwitch = nil
         activeLoad = request
-        reloadState = nil
+        reloadState = state
         applyAudioLanguagePreferences(preferredAudioLanguages)
+        if let state {
+            // Known before the file opens, so that mpv doesn't have to read again from the server.
+            if let audioId = state.audioId { setStringProperty("aid", audioId) }
+            setStringProperty("sid", state.subtitleId)
+        }
+        setStringProperty("start", state.map { String(format: "%.3f", $0.position) } ?? "none")
         startupSubtitles = request.subtitles
         command("loadfile", args: [request.urlString, "replace"])
         if let audioUrl = request.audioUrl, !audioUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -794,6 +812,7 @@ final class MPVPlayerViewController: UIViewController {
         guard mpv != nil else { return }
         publishNowPlayingForPlaybackSession()
         setFlag("pause", false)
+        reloadState?.isPlaying = true
         isPlayerPlaying = true
         syncNowPlayingPlaybackState(isPlaying: true)
     }
@@ -802,6 +821,7 @@ final class MPVPlayerViewController: UIViewController {
         guard mpv != nil else { return }
         setFlag("pause", true)
         trackSwitch?.wasPlaying = false
+        reloadState?.isPlaying = false
         isPlayerPlaying = false
         syncNowPlayingPlaybackState(isPlaying: false)
     }
@@ -840,8 +860,7 @@ final class MPVPlayerViewController: UIViewController {
         // A reload that failed has no tracks any more, so keep the ones from before it.
         let state = reloadState.map { ReloadState(position: position, audioId: $0.audioId, subtitle: $0.subtitle) }
             ?? ReloadState(position: position, audioId: getString("aid"), subtitle: selectedSubtitle())
-        startLoad(request)
-        reloadState = state
+        startLoad(request, resuming: state)
     }
 
     private func selectedSubtitle() -> ReloadState.Subtitle {
@@ -861,15 +880,7 @@ final class MPVPlayerViewController: UIViewController {
 
     private func finishReload() {
         guard let state = reloadState, !state.isOpen else { return }
-        if activeLoad?.audioUrl == nil, let audioId = state.audioId, Int(audioId) != nil {
-            setStringProperty("aid", audioId)
-        }
-        switch state.subtitle {
-        case .off:
-            setStringProperty("sid", "no")
-        case .embedded(let id):
-            setStringProperty("sid", id)
-        case .external(let source, let title, let language):
+        if case .external(let source, let title, let language) = state.subtitle {
             let loaded = (0..<getInt("track-list/count")).first {
                 getString("track-list/\($0)/external-filename") == source
             }
@@ -880,7 +891,7 @@ final class MPVPlayerViewController: UIViewController {
                 command("sub-add", args: [source, "select", name] + (language.map { [$0] } ?? []), checkForErrors: false)
             }
         }
-        if state.position > 0 {
+        if state.isMoved {
             command("seek", args: [String(format: "%.3f", state.position), "absolute"], checkForErrors: false)
         }
         reloadState?.isOpen = true
@@ -1264,7 +1275,15 @@ final class MPVPlayerViewController: UIViewController {
         if let state = reloadState {
             if state.isOpen && !seeking {
                 reloadState = nil
-            } else {
+                setStringProperty("start", "none")
+                // The new connection can fail as well: then go on once more, like after a track switch.
+                trackSwitch = TrackSwitch(
+                    position: state.position,
+                    uptime: ProcessInfo.processInfo.systemUptime,
+                    wasPlaying: state.isPlaying
+                )
+            }
+            if reloadState != nil || eofReached {
                 isPlayerLoading = true
                 isPlayerPlaying = false
                 isPlayerEnded = false
