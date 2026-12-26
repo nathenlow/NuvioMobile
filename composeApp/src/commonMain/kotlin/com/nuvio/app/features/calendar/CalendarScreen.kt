@@ -59,8 +59,9 @@ fun CalendarScreen(
         CalendarRepository.uiState
     }.collectAsStateWithLifecycle()
     var viewMode by remember { mutableStateOf(CalendarRepository.viewMode()) }
-    var monthIndex by rememberSaveable { mutableIntStateOf(CalendarMonth.of(state.today).index) }
-    var selectedDay by rememberSaveable { mutableLongStateOf(state.today) }
+    var monthIndex by rememberSaveable { mutableIntStateOf(CalendarMonth.of(calendarToday()).index) }
+    var selectedDay by rememberSaveable { mutableLongStateOf(calendarToday()) }
+    var shownToday by rememberSaveable { mutableLongStateOf(calendarToday()) }
     val firstDayOfWeek = remember { firstDayOfWeek() }
 
     LaunchedEffect(Unit) {
@@ -69,6 +70,16 @@ fun CalendarScreen(
 
     LaunchedEffect(Unit) {
         CalendarRepository.viewModeChanges.collect { viewMode = it }
+    }
+
+    // The first state may still be one from an earlier day.
+    LaunchedEffect(state.today) {
+        if (state.today <= shownToday) return@LaunchedEffect
+        if (selectedDay == shownToday) {
+            selectedDay = state.today
+            monthIndex = CalendarMonth.of(state.today).index
+        }
+        shownToday = state.today
     }
 
     val month = CalendarMonth.fromIndex(monthIndex)

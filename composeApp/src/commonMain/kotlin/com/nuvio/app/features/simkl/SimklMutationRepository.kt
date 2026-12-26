@@ -532,6 +532,7 @@ object SimklMutationRepository : TrackingListWriter, TrackingHistoryWriter, Trac
      * snapshot carries the freshest state the account offered.
      */
     private fun refreshRewatchSessions(settled: (List<SimklLibraryEntry>) -> Boolean) {
+        val account = SimklAuthRepository.activeAccount()
         scope.launch {
             val result = readRewatchSessionsUntilSettled(
                 dateFrom = SimklSyncRepository.state.value.snapshot.watermark,
@@ -545,6 +546,7 @@ object SimklMutationRepository : TrackingListWriter, TrackingHistoryWriter, Trac
                 },
                 settled = settled,
             )
+            if (SimklAuthRepository.activeAccount() != account) return@launch
             if (!result.settled && result.sessions != null) {
                 log.w { "The account did not report the session change the write asked for" }
             }

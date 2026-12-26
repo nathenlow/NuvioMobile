@@ -4,15 +4,16 @@ import co.touchlab.kermit.Logger
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
 import com.nuvio.app.core.build.appUserAgent
+import com.nuvio.app.features.addons.hostForLogs
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.plugins.runtime.host.HostModule
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
 
 private const val MAX_FETCH_HEADER_VALUE_CHARS = 8 * 1024
 private const val FETCH_TRUNCATION_SUFFIX = "\n...[truncated]"
@@ -34,7 +35,7 @@ internal class FetchBridge : HostModule {
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
-                log.e(t) { "Fetch bridge error for $method $url" }
+                log.e { "Fetch bridge error for $method ${url.hostForLogs()}: ${t::class.simpleName}" }
                 JsonObject(
                     mapOf(
                         "ok" to JsonPrimitive(false),

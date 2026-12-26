@@ -11,8 +11,11 @@ import com.nuvio.app.features.plugins.runtime.js.JsRuntime
 import com.nuvio.app.features.plugins.runtime.network.FetchBridge
 import com.nuvio.app.features.plugins.runtime.network.UrlBridge
 import com.nuvio.app.features.plugins.runtime.wasm.WasmBridge
+import com.nuvio.app.features.streams.toStreamClearKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -32,8 +35,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
-import com.nuvio.app.features.streams.toStreamClearKeys
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.generic_unknown
 import org.jetbrains.compose.resources.getString
@@ -109,9 +110,10 @@ internal object PluginRuntime {
                         CryptoBridge().register(this)
 
                         evaluateCached({ JsRuntime.polyfillBytecode(this) }, JsBindings.staticPolyfillCode)
-                        evaluate<Any?>(wrapPluginModule(code))
-                        evaluateCached({ JsRuntime.settingsCallBytecode(this) }, JsBindings.staticSettingsCallCode)
-                        deferred.await()
+                        resultOf(deferred, nothing = null) {
+                            evaluate<Any?>(wrapPluginModule(code))
+                            evaluateCached({ JsRuntime.settingsCallBytecode(this) }, JsBindings.staticSettingsCallCode)
+                        }
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
@@ -161,18 +163,33 @@ internal object PluginRuntime {
         }
 
         try {
-            jsRuntime.use {
+            val rawResults = jsRuntime.use {
                 hostRegistry.registerAll(this)
                 evaluateCached({ JsRuntime.polyfillBytecode(this) }, JsBindings.staticPolyfillCode)
-                evaluate<Any?>(wrapPluginModule(code))
-                evaluateCached({ JsRuntime.callBytecode(this) }, JsBindings.staticCallCode)
-                deferred.await()
+                resultOf(deferred, nothing = "[]") {
+                    evaluate<Any?>(wrapPluginModule(code))
+                    evaluateCached({ JsRuntime.callBytecode(this) }, JsBindings.staticCallCode)
+                }
             }
-            return parseJsonResults(deferred.await())
+            return parseJsonResults(rawResults)
         } finally {
             domBridge.clear()
         }
     }
+
+    /**
+     * Runs [script] until it hands over its result. QuickJS only returns once every timer and request the
+     * script started has ended, so what is still running after the result is stopped. A script that ends
+     * without a result gives [nothing].
+     */
+    private suspend fun <T> resultOf(result: CompletableDeferred<T>, nothing: T, script: suspend () -> Unit): T =
+        coroutineScope {
+            val running = launch {
+                script()
+                result.complete(nothing)
+            }
+            result.await().also { running.cancelAndJoin() }
+        }
 
     private fun wrapPluginModule(code: String): String = """
         var module = { exports: {} };
@@ -195,76 +212,78 @@ internal object PluginRuntime {
     }
 
     private fun parseJsonResults(rawJson: String): List<PluginRuntimeResult> {
-        return runCatching {
-            val array = json.parseToJsonElement(rawJson) as? JsonArray ?: return emptyList()
-            array.mapNotNull { element ->
-                val item = element as? JsonObject ?: return@mapNotNull null
-                val url = when (val urlValue = item["url"]) {
-                    is JsonPrimitive -> urlValue.contentOrNull?.takeIf { it.isNotBlank() }
-                    is JsonObject -> urlValue["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                    else -> null
-                } ?: return@mapNotNull null
+        val array = runCatching { json.parseToJsonElement(rawJson) as? JsonArray }.getOrNull() ?: return emptyList()
+        // One odd entry must not cost the plugin's other streams.
+        return array.mapNotNull { element -> runCatching { parseJsonResult(element) }.getOrNull() }
+    }
 
-                val headers = (item["headers"] as? JsonObject)
-                    ?.mapNotNull { (key, value) ->
-                        value.jsonPrimitive.contentOrNull?.let { key to it }
-                    }
-                    ?.toMap()
-                    ?.takeIf { it.isNotEmpty() }
+    private fun parseJsonResult(element: JsonElement): PluginRuntimeResult? {
+        val item = element as? JsonObject ?: return null
+        val url = when (val urlValue = item["url"]) {
+            is JsonPrimitive -> urlValue.contentOrNull?.takeIf { it.isNotBlank() }
+            is JsonObject -> (urlValue["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            else -> null
+        } ?: return null
 
-                val subtitles = (item["subtitles"] as? JsonArray)?.mapNotNull { subElement ->
-                    val subObj = subElement as? JsonObject ?: return@mapNotNull null
-                    val subUrl = subObj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val subLang = subObj["language"]?.jsonPrimitive?.contentOrNull ?: "Unknown"
-                    val subName = subObj["name"]?.jsonPrimitive?.contentOrNull
-                    val subHeaders = (subObj["headers"] as? JsonObject)
-                        ?.mapNotNull { (key, value) ->
-                            value.jsonPrimitive.contentOrNull?.let { key to it }
-                        }
-                        ?.toMap()
-                        ?.takeIf { it.isNotEmpty() }
-                    com.nuvio.app.features.plugins.PluginSubtitleResult(
-                        url = subUrl,
-                        language = subLang,
-                        name = subName,
-                        headers = subHeaders
-                    )
-                }?.takeIf { it.isNotEmpty() }
+        val headers = (item["headers"] as? JsonObject)
+            ?.mapNotNull { (key, value) ->
+                (value as? JsonPrimitive)?.contentOrNull?.let { key to it }
+            }
+            ?.toMap()
+            ?.takeIf { it.isNotEmpty() }
 
-                PluginRuntimeResult(
-                    title = item.stringOrNull("title") ?: item.stringOrNull("name") ?: runBlocking { getString(Res.string.generic_unknown) },
-                    name = item.stringOrNull("name"),
-                    url = url,
-                    quality = item.stringOrNull("quality"),
-                    size = item.stringOrNull("size"),
-                    language = item.stringOrNull("language"),
-                    provider = item.stringOrNull("provider"),
-                    type = item.stringOrNull("type"),
-                    seeders = item["seeders"]?.jsonPrimitive?.intOrNull,
-                    peers = item["peers"]?.jsonPrimitive?.intOrNull,
-                    infoHash = item.stringOrNull("infoHash"),
-                    headers = headers,
-                    subtitles = subtitles,
-                    clearKeys = (item["behaviorHints"] as? JsonObject)?.get("clearKeys").toStreamClearKeys(),
-                )
-            }.filter { it.url.isNotBlank() }
-        }.getOrElse { emptyList() }
+        val subtitles = (item["subtitles"] as? JsonArray)?.mapNotNull { subElement ->
+            val subObj = subElement as? JsonObject ?: return@mapNotNull null
+            val subUrl = (subObj["url"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val subLang = (subObj["language"] as? JsonPrimitive)?.contentOrNull ?: "Unknown"
+            val subName = (subObj["name"] as? JsonPrimitive)?.contentOrNull
+            val subHeaders = (subObj["headers"] as? JsonObject)
+                ?.mapNotNull { (key, value) ->
+                    (value as? JsonPrimitive)?.contentOrNull?.let { key to it }
+                }
+                ?.toMap()
+                ?.takeIf { it.isNotEmpty() }
+            com.nuvio.app.features.plugins.PluginSubtitleResult(
+                url = subUrl,
+                language = subLang,
+                name = subName,
+                headers = subHeaders
+            )
+        }?.takeIf { it.isNotEmpty() }
+
+        return PluginRuntimeResult(
+            title = item.stringOrNull("title") ?: item.stringOrNull("name") ?: runBlocking { getString(Res.string.generic_unknown) },
+            name = item.stringOrNull("name"),
+            url = url,
+            quality = item.stringOrNull("quality"),
+            size = item.stringOrNull("size"),
+            language = item.stringOrNull("language"),
+            provider = item.stringOrNull("provider"),
+            type = item.stringOrNull("type"),
+            seeders = (item["seeders"] as? JsonPrimitive)?.intOrNull,
+            peers = (item["peers"] as? JsonPrimitive)?.intOrNull,
+            infoHash = item.stringOrNull("infoHash"),
+            headers = headers,
+            subtitles = subtitles,
+            clearKeys = (item["behaviorHints"] as? JsonObject)?.get("clearKeys").toStreamClearKeys(),
+        )
     }
 
     private fun JsonObject.stringOrNull(key: String): String? =
-        this[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && !it.contains("[object") }
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && !it.contains("[object") }
 
     private suspend fun <T> runWhenSearchActive(block: suspend () -> T): T {
         while (true) {
             searchPaused.first { !it }
             try {
                 return coroutineScope {
+                    val search = async { block() }
                     val watcher = launch {
                         searchPaused.first { it }
-                        throw CancellationException(PAUSED_MESSAGE)
+                        search.cancel(CancellationException(PAUSED_MESSAGE))
                     }
                     try {
-                        block()
+                        search.await()
                     } finally {
                         watcher.cancel()
                     }

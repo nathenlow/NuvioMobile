@@ -9,14 +9,16 @@ import com.nuvio.app.features.profiles.ProfileRepository
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.rpc
-import kotlinx.coroutines.CoroutineScope
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
+import com.nuvio.app.features.streams.runCatchingUnlessCancelled
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -72,6 +75,12 @@ object AddonRepository {
     private val activeRefreshJobs = AddonRefreshJobs()
     private val pushJobsByProfile = mutableMapOf<Int, Job>()
 
+    @Volatile
+    private var localChanges = 0
+
+    /** Lists whose upload failed, sent again before the next download so that it can't undo them. */
+    private val unsentAddons = mutableMapOf<Int, List<AddonPushItem>>()
+
     fun initialize() {
         val effectiveProfileId = resolveEffectiveProfileId(ProfileRepository.activeProfileId)
         if (initialized) return
@@ -116,22 +125,31 @@ object AddonRepository {
         activeRefreshJobs.cancelAll()
         pushJobsByProfile.values.forEach(Job::cancel)
         pushJobsByProfile.clear()
+        unsentAddons.clear()
         currentProfileId = 1
         initialized = false
         _uiState.value = AddonsUiState()
     }
 
     suspend fun pullFromServer(profileId: Int) {
-        currentProfileId = resolveEffectiveProfileId(profileId)
+        val pulledProfileId = resolveEffectiveProfileId(profileId)
+        currentProfileId = pulledProfileId
         log.i { "pullFromServer() — profileId=$profileId, initialized=$initialized" }
-        runCatching {
+        try {
+            pushJobsByProfile[pulledProfileId]?.join()
+            unsentAddons[pulledProfileId]?.let { uploadAddons(pulledProfileId, it) }
+            val urlsBefore = _uiState.value.addons.map { it.manifestUrl }.toSet() +
+                AddonStorage.loadInstalledAddonUrls(pulledProfileId).map(::ensureManifestSuffix)
+            val changesBefore = localChanges
             val rows = SupabaseProvider.client.postgrest
                 .from("addons")
                 .select {
-                    filter { eq("profile_id", currentProfileId) }
+                    filter { eq("profile_id", pulledProfileId) }
                     order("sort_order", Order.ASCENDING)
                 }
                 .decodeList<AddonRow>()
+            // The answer belongs to the profile it was asked for.
+            if (currentProfileId != pulledProfileId) return
 
             val rowsByUrl = linkedMapOf<String, AddonRow>()
             rows.forEach { row ->
@@ -141,9 +159,13 @@ object AddonRepository {
                 }
             }
 
-            val urls = rowsByUrl.keys.toList()
+            // Changes made here while the answer was on its way are newer than it.
+            val changedHere = localChanges != changesBefore
+            val urlsNow = _uiState.value.addons.map { it.manifestUrl }
+            val addedHere = if (changedHere) urlsNow - urlsBefore else emptyList()
+            val removedHere = if (changedHere) urlsBefore - urlsNow.toSet() else emptySet()
+            val urls = (rowsByUrl.keys.filterNot { it in removedHere } + addedHere).distinct()
             log.i { "pullFromServer() — server returned ${rows.size} addons" }
-            urls.forEachIndexed { i, u -> log.d { "  server[$i]: $u" } }
 
             val existingByUrl = _uiState.value.addons.associateBy(ManagedAddon::manifestUrl)
             _uiState.value = AddonsUiState(
@@ -152,7 +174,7 @@ object AddonRepository {
                     existingByUrl[url].toPendingAddon(
                         manifestUrl = url,
                         userSetName = row?.name?.takeIf { it.isNotBlank() },
-                        enabled = row?.enabled,
+                        enabled = existingByUrl[url]?.enabled?.takeIf { changedHere } ?: row?.enabled,
                     )
                 },
             )
@@ -166,8 +188,12 @@ object AddonRepository {
             }
             initialized = true
             log.i { "pullFromServer() — applied ${urls.size} addons to state" }
-        }.onFailure { e ->
-            log.e(e) { "pullFromServer() — FAILED" }
+            if (changedHere) pushToServer()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            log.e(error) { "pullFromServer() — FAILED" }
+            throw error
         }
     }
 
@@ -206,7 +232,7 @@ object AddonRepository {
         if (isUsingPrimaryAddonsFromSecondaryProfile()) {
             return AddAddonResult.Error(getString(Res.string.profile_primary_addons_required))
         }
-        log.i { "addAddon() — rawUrl=$rawUrl" }
+        log.i { "addAddon() — ${rawUrl.hostForLogs()}" }
         val manifestUrl = try {
             normalizeManifestUrl(rawUrl)
         } catch (error: IllegalArgumentException) {
@@ -253,7 +279,7 @@ object AddonRepository {
 
     fun removeAddon(manifestUrl: String) {
         if (isUsingPrimaryAddonsFromSecondaryProfile()) return
-        log.i { "removeAddon() — $manifestUrl" }
+        log.i { "removeAddon() — ${manifestUrl.hostForLogs()}" }
         var changed = false
         _uiState.update { current ->
             val updatedAddons = current.addons.filterNot { it.manifestUrl == manifestUrl }
@@ -326,32 +352,40 @@ object AddonRepository {
 
     /**
      * Reloads the addons of every profile on the account. Manifests are cached by URL, so the
-     * other profiles pick up the fresh copy when they are opened. Returns how many distinct
-     * addons were reloaded.
+     * other profiles pick up the fresh copy when they are opened. Counts distinct addons.
      */
-    suspend fun refreshAllProfiles(): Int {
+    suspend fun refreshAllProfiles(): AddonReloadResult {
         val activeUrls = _uiState.value.addons.map { it.manifestUrl }.toSet()
-        val serverUrls = runCatching {
+        val signedIn = shouldPushAddonsToServer(AuthRepository.state.value)
+        val serverUrls = if (!signedIn) null else runCatchingUnlessCancelled {
             SupabaseProvider.client.postgrest
                 .from("addons")
                 .select()
                 .decodeList<AddonRow>()
                 .map { ensureManifestSuffix(it.url) }
         }.onFailure { log.e(it) { "refreshAllProfiles() — could not list addons of all profiles" } }
-            .getOrDefault(emptyList())
-        val others = (serverUrls.toSet() - activeUrls).toList()
+            .getOrNull()
+        val others = (serverUrls.orEmpty().toSet() - activeUrls).toList()
         refreshAll()
-        withContext(Dispatchers.Default) {
-            others.chunked(6).forEach { batch ->
+        val othersReloaded = withContext(Dispatchers.Default) {
+            others.chunked(6).sumOf { batch ->
                 batch.map { url ->
                     scope.async {
-                        runCatching { fetchAddonResponseText(url = url, forceRefresh = true) }
-                            .onFailure { log.w { "refreshAllProfiles() — $url failed: ${it.message}" } }
+                        runCatchingUnlessCancelled { fetchAddonResponseText(url = url, forceRefresh = true) }
+                            .onFailure { log.w { "refreshAllProfiles() — ${url.hostForLogs()} failed: ${it::class.simpleName}" } }
+                            .isSuccess
                     }
-                }.awaitAll()
+                }.awaitAll().count { it }
             }
         }
-        return (activeUrls + others).size
+        activeRefreshJobs.awaitAll()
+        val active = _uiState.value.addons.filter { it.enabled }.distinctBy { it.manifestUrl }
+        val activeFailed = active.count { it.errorMessage != null }
+        return AddonReloadResult(
+            reloaded = active.size - activeFailed + othersReloaded,
+            failed = activeFailed + others.size - othersReloaded,
+            otherProfilesUnknown = signedIn && serverUrls == null,
+        )
     }
 
     fun refreshAddon(
@@ -421,6 +455,7 @@ object AddonRepository {
                     sortOrder = index,
                 )
             }
+        localChanges++
         pushJobsByProfile[profileId]?.cancel()
         var pushJob: Job? = null
         pushJob = scope.launch {
@@ -431,17 +466,13 @@ object AddonRepository {
                     return@launch
                 }
                 log.d { "pushToServer() — profileId=$profileId, pushing ${addons.size} addons" }
-                val params = buildJsonObject {
-                    put("p_profile_id", profileId)
-                    put("p_addons", json.encodeToJsonElement(addons))
-                    putSyncOriginClientId()
-                }
-                SupabaseProvider.client.postgrest.rpc("sync_push_addons", params)
+                uploadAddons(profileId, addons)
                 log.d { "pushToServer() — success" }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 log.e(error) { "pushToServer() — FAILED" }
+                unsentAddons[profileId] = addons
             } finally {
                 if (pushJobsByProfile[profileId] === pushJob) {
                     pushJobsByProfile.remove(profileId)
@@ -449,6 +480,16 @@ object AddonRepository {
             }
         }
         pushJobsByProfile[profileId] = pushJob
+    }
+
+    private suspend fun uploadAddons(profileId: Int, addons: List<AddonPushItem>) {
+        val params = buildJsonObject {
+            put("p_profile_id", profileId)
+            put("p_addons", json.encodeToJsonElement(addons))
+            putSyncOriginClientId()
+        }
+        SupabaseProvider.client.postgrest.rpc("sync_push_addons", params)
+        unsentAddons.remove(profileId)
     }
 
     private fun markRefreshing(manifestUrl: String, job: Job) {
@@ -496,6 +537,13 @@ object AddonRepository {
     }
 }
 
+/** What "reload addons for all profiles" managed; [otherProfilesUnknown] when their lists could not be loaded. */
+data class AddonReloadResult(val reloaded: Int, val failed: Int, val otherProfilesUnknown: Boolean = false)
+
+/** The host only: an addon's address often carries the user's keys in its path. */
+internal fun String.hostForLogs(): String =
+    substringAfter("://").substringBefore('/').substringBefore('?').substringAfterLast('@')
+
 internal class AddonRefreshJobs {
     private val active = MutableStateFlow<Map<String, Job>>(emptyMap())
 
@@ -515,6 +563,8 @@ internal class AddonRefreshJobs {
     }
 
     fun isCurrent(manifestUrl: String, job: Job): Boolean = active.value[manifestUrl] === job
+
+    suspend fun awaitAll() = active.value.values.toList().joinAll()
 
     fun cancelAll() {
         val previous = active.getAndUpdate { emptyMap() }

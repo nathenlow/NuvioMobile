@@ -190,7 +190,9 @@ actual suspend fun httpRequestRaw(
             headers.forEach { (key, value) ->
                 header(key, value)
             }
-            if (this.method == HttpMethod.Post || this.method == HttpMethod.Put || this.method == HttpMethod.Patch) {
+            val sendsBody = this.method == HttpMethod.Post || this.method == HttpMethod.Put || this.method == HttpMethod.Patch ||
+                this.method == HttpMethod.Delete && (bodyBytes?.isNotEmpty() ?: body.isNotEmpty())
+            if (sendsBody) {
                 setBody(bodyBytes ?: body)
             }
         }

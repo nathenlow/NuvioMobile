@@ -53,7 +53,11 @@ internal fun JsonObject.timestamp(vararg names: String): String? = text(*names)?
 
 private val IMDB_ID = Regex("tt[0-9]+")
 
-internal fun decodeMdbListIds(value: JsonObject): MdbListIds {
+internal fun decodeMdbListIds(value: JsonObject): MdbListIds =
+    decodeMdbListIdsOrNull(value) ?: throw MdbListDecodingException()
+
+/** Null for a row without any ID this app knows, which a list can hold among good ones. */
+internal fun decodeMdbListIdsOrNull(value: JsonObject): MdbListIds? {
     val ids = value.objectValue("ids") ?: value
     return MdbListIds(
         imdb = ids.text("imdb", "imdbid")?.takeIf { it.matches(IMDB_ID) },
@@ -61,11 +65,14 @@ internal fun decodeMdbListIds(value: JsonObject): MdbListIds {
         tvdb = ids.number("tvdb", "tvdbid")?.takeIf { it > 0L },
         trakt = ids.number("trakt", "traktid")?.takeIf { it > 0L },
         mdblist = ids.text("mdblist")
-    ).also { it.key }
+    ).takeIf { it != MdbListIds() }
 }
 
-internal fun decodeMdbListMedia(value: JsonObject): MdbListMedia = MdbListMedia(
-    ids = decodeMdbListIds(value),
+internal fun decodeMdbListMedia(value: JsonObject): MdbListMedia =
+    decodeMdbListMediaOrNull(value) ?: throw MdbListDecodingException()
+
+internal fun decodeMdbListMediaOrNull(value: JsonObject): MdbListMedia? = MdbListMedia(
+    ids = decodeMdbListIdsOrNull(value) ?: return null,
     title = value.text("title", "name"),
     year = value.integer("year"),
     poster = mdbListImageUrl(value.text("poster"), "w500"),

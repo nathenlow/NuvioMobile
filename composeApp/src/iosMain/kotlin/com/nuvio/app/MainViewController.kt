@@ -4,6 +4,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.uikit.OnFocusBehavior
 import androidx.compose.ui.window.ComposeUIViewController
+import co.touchlab.kermit.Logger
+import co.touchlab.kermit.Severity
 import com.nuvio.app.core.ui.LocalFold
 import com.nuvio.app.core.ui.LocalVerticalBarPadding
 import com.nuvio.app.core.ui.LocalVerticalBarWidth
@@ -14,6 +16,8 @@ import com.nuvio.app.navigation.LibraryToolbarItem
 import com.nuvio.app.navigation.LocalLibraryToolbarItem
 import platform.UIKit.UIColor
 import platform.UIKit.UIViewController
+import kotlin.experimental.ExperimentalNativeApi
+import kotlin.native.Platform
 
 private val nuvioBackgroundColor = UIColor(red = 0.051, green = 0.051, blue = 0.051, alpha = 1.0)
 
@@ -112,11 +116,13 @@ fun AppGateViewController(
     view.backgroundColor = UIColor.clearColor
 }
 
+@OptIn(ExperimentalNativeApi::class)
 private fun nuvioComposeViewController(
     verticalBar: VerticalBar = VerticalBar(),
     hinge: Hinge = Hinge(),
     content: @androidx.compose.runtime.Composable () -> Unit,
 ): UIViewController {
+    if (!Platform.isDebugBinary) Logger.setMinSeverity(Severity.Info)
     AutoSyncPreferencesIos.initialize()
     return ComposeUIViewController(
         configure = { onFocusBehavior = OnFocusBehavior.DoNothing },

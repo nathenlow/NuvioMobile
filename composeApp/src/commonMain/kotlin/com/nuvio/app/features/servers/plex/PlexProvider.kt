@@ -1,6 +1,7 @@
 package com.nuvio.app.features.servers.plex
 
 import com.nuvio.app.core.network.createApiHttpClient
+import com.nuvio.app.features.servers.ServerAddress
 import com.nuvio.app.features.servers.ServerCandidate
 import com.nuvio.app.features.servers.ServerCapability
 import com.nuvio.app.features.servers.ServerDownload
@@ -10,6 +11,7 @@ import com.nuvio.app.features.servers.ServerFailure
 import com.nuvio.app.features.servers.ServerIndexEntry
 import com.nuvio.app.features.servers.ServerItemDetails
 import com.nuvio.app.features.servers.ServerLibrary
+import com.nuvio.app.features.servers.ServerLocation
 import com.nuvio.app.features.servers.ServerMediaKind
 import com.nuvio.app.features.servers.ServerPage
 import com.nuvio.app.features.servers.ServerPlayMethod
@@ -32,14 +34,14 @@ import com.nuvio.app.features.streams.StreamSubtitle
 import io.ktor.client.HttpClient
 import io.ktor.http.HttpMethod
 import kotlin.concurrent.Volatile
+import kotlin.random.Random
+import kotlin.time.Clock
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.SerializationException
-import kotlin.random.Random
-import kotlin.time.Clock
 
 /**
  * Plex Media Server. Sign-in goes through plex.tv (see [account]), then a server and a Plex Home user are chosen; the
@@ -87,7 +89,30 @@ internal class PlexProvider(
         userId = user.id,
         userName = user.name,
         token = server.accessToken,
+        addresses = server.addresses.map { ServerAddress(it.uri, it.local, it.relay) },
     )
+
+    /** Tries the addresses plex.tv lists now, as a home's internet address can change, and the ones saved at sign-in. */
+    override suspend fun findServer(session: ServerSession): ServerLocation? {
+        val connection = session.connection
+        val listed = try {
+            account.servers(session.token).firstOrNull { it.machineId == connection.remoteServerId }?.addresses
+        } catch (_: ServerException) {
+            null
+        }.orEmpty().map { ServerAddress(it.uri, it.local, it.relay) }
+        val candidates = (listed + connection.addresses).distinctBy { it.url }
+        if (candidates.isEmpty()) return null
+        val found = reach(
+            PlexServer(
+                machineId = connection.remoteServerId,
+                name = connection.name,
+                owned = false,
+                accessToken = session.token,
+                addresses = candidates.map { PlexAddress(it.url, it.local, it.relay) },
+            ),
+        )
+        return ServerLocation(found.address ?: return null, listed.ifEmpty { connection.addresses })
+    }
 
     /** [server] as the Plex Home [user] sees it, with that user's own token; it keeps the address found for [owner]. */
     suspend fun serverFor(user: PlexAccount, owner: PlexAccount, server: PlexServer): PlexServer {

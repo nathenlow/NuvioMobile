@@ -280,6 +280,7 @@ fun StreamsScreen(
                 },
                 onStreamLongPress = { stream -> streamActionsTarget = stream },
                 onRefresh = reloadStreams,
+                downloadedItem = downloadedItem,
             )
         } else {
             MobileStreamsLayout(
@@ -743,22 +744,24 @@ internal fun StreamList(
                 .firstOrNull { it.matchesDownload(item) }
         }
     }
-    val filteredGroups = remember(allFilteredGroups, downloadedStream) {
-        if (downloadedStream == null) allFilteredGroups
+    val downloadedFile = rememberDownloadedFileStream(downloadedItem)
+    // The saved file has a card of its own, so its online source stays in the list. While it is
+    // still downloading, the source itself is moved to the top.
+    val filteredGroups = remember(allFilteredGroups, downloadedStream, downloadedFile) {
+        if (downloadedStream == null || downloadedFile != null) allFilteredGroups
         else allFilteredGroups.map { group ->
             if (downloadedStream in group.streams) {
                 group.copy(streams = group.streams.filterNot { it === downloadedStream })
             } else group
         }
     }
-    val downloadedFile = rememberDownloadedFileStream(downloadedItem)
     val downloadedLabel = if (downloadedItem?.status == DownloadStatus.Completed) {
         stringResource(Res.string.streams_downloaded_label)
     } else {
         stringResource(Res.string.streams_downloading_label)
     }
     val hasGroups = filteredGroups.isNotEmpty()
-    val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
+    val hasAnyStreams = downloadedFile != null || allFilteredGroups.any { it.streams.isNotEmpty() }
     val anyLoading = filteredGroups.any { it.isLoading }
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
     val fetchingText = stringResource(Res.string.streams_fetching)

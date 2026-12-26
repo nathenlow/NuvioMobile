@@ -34,6 +34,19 @@ data class ServerLibrary(
 }
 
 @Serializable
+data class ServerAddress(
+    val url: String,
+    val local: Boolean = false,
+    val relay: Boolean = false,
+)
+
+/** Where a server was found: the [address] that answers, and all the ones it is known under. */
+class ServerLocation(
+    val address: String,
+    val addresses: List<ServerAddress>,
+)
+
+@Serializable
 data class ServerConnection(
     val id: String,
     val providerId: String,
@@ -47,6 +60,8 @@ data class ServerConnection(
     val enabled: Boolean = true,
     val useCatalogMetadata: Boolean = false,
     val importWatchState: Boolean = false,
+    /** Every address the server is known under, for finding it again when [address] stops answering. */
+    val addresses: List<ServerAddress> = emptyList(),
 ) {
     val selectedLibraries: List<ServerLibrary>
         get() = libraries.filter { it.selected }
@@ -69,6 +84,7 @@ class ServerSignIn(
     val userId: String,
     val userName: String,
     val token: String,
+    val addresses: List<ServerAddress> = emptyList(),
 ) {
     override fun toString(): String = "ServerSignIn(serverId=$serverId)"
 }

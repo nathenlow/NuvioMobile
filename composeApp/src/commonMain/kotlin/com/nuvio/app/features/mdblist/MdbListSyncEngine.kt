@@ -17,7 +17,7 @@ class MdbListSyncEngine(
             full || expired || MdbListSyncBucket.WATCHED in previous.invalidatedBuckets -> remote.watched()
             activities.watchedChanged(previousActivities) -> {
                 val journal = remote.journal(watermark)
-                if (journal.requiresFullSync) remote.watched()
+                if (journal.requiresFullSync || journal.items.any { it.removesEpisodesOf(previous) }) remote.watched()
                 else applyMdbListJournal(previous, journal.items)
             }
             else -> previous.watched
@@ -58,6 +58,15 @@ class MdbListSyncEngine(
 
     private companion object {
         const val JOURNAL_RETENTION_MS = 30L * 24 * 60 * 60 * 1_000
+    }
+}
+
+/** The journal may name only the show or season that was unmarked, not each episode that went with it. */
+private fun MdbListJournalRecord.removesEpisodesOf(snapshot: MdbListSyncSnapshot): Boolean {
+    if (!removed || type != MdbListItemType.SHOW && type != MdbListItemType.SEASON) return false
+    return snapshot.watched.any { record ->
+        record.type == MdbListItemType.EPISODE && record.media.ids.matches(ids) &&
+            (type == MdbListItemType.SHOW || record.season == season)
     }
 }
 

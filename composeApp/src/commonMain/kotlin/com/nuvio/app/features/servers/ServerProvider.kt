@@ -41,6 +41,9 @@ interface ServerProvider {
 
     suspend fun download(session: ServerSession, target: ServerPlaybackTarget): ServerDownload = unsupported()
 
+    /** Looks for [session]'s server at its other addresses, or null when none of them answers. */
+    suspend fun findServer(session: ServerSession): ServerLocation? = null
+
     suspend fun signOut(session: ServerSession) = Unit
 
     /** True when [session]'s token runs out soon and is better renewed before the next request. */

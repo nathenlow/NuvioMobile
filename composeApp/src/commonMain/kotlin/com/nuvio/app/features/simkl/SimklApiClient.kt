@@ -14,7 +14,8 @@ import kotlinx.serialization.json.Json
 import kotlin.math.max
 import kotlin.random.Random
 
-private const val SIMKL_MAX_RESPONSE_BODY_BYTES = 8 * 1024 * 1024
+private const val SIMKL_MAX_RESPONSE_BODY_BYTES = 64 * 1024 * 1024
+private const val TRUNCATED_BODY_MARKER = "\n...[truncated]"
 private val simklSyncLog = Logger.withTag("SimklSync")
 
 internal enum class SimklHttpMethod {
@@ -46,6 +47,8 @@ internal data class SimklApiResponse(
     val isSoftSuccess: Boolean = false,
 )
 
+internal const val SIMKL_ACCOUNT_CHANGED = "account_changed"
+
 internal class SimklApiException(
     val status: Int?,
     val errorCode: String?,
@@ -66,6 +69,8 @@ internal class SimklApiClient(
     private val engine: SimklHttpEngine,
     private val accessToken: () -> String?,
     private val onUnauthorized: () -> Unit,
+    /** The profile and sign-in on screen. A request and its answer only count while it stays the same. */
+    private val activeAccount: () -> Any? = { null },
     private val nowEpochMs: () -> Long = SimklPlatformClock::nowEpochMs,
     private val sleep: suspend (Long) -> Unit = { delayMs -> delay(delayMs) },
     private val retryJitterMs: () -> Long = { Random.nextLong(RETRY_JITTER_BOUND_MS + 1L) },
@@ -75,7 +80,24 @@ internal class SimklApiClient(
     private var nextGetAtEpochMs = 0L
     private var nextPostAtEpochMs = 0L
 
-    suspend fun execute(request: SimklApiRequest): SimklApiResponse = requestMutex.withLock {
+    suspend fun execute(request: SimklApiRequest): SimklApiResponse {
+        val account = activeAccount()
+        // Waiting for earlier requests and retries can take minutes.
+        return requestMutex.withLock { executeFor(account, request) }
+    }
+
+    private fun checkAccount(account: Any?) {
+        if (activeAccount() != account) {
+            throw SimklApiException(
+                status = null,
+                errorCode = SIMKL_ACCOUNT_CHANGED,
+                message = "The profile changed during the Simkl request",
+            )
+        }
+    }
+
+    private suspend fun executeFor(account: Any?, request: SimklApiRequest): SimklApiResponse {
+        checkAccount(account)
         val token = if (request.requiresAuthentication) {
             accessToken()?.takeIf(String::isNotBlank)
                 ?: throw SimklApiException(
@@ -95,8 +117,10 @@ internal class SimklApiClient(
         }
         var syncWriteLockRetried = false
         for (attempt in 0 until maxAttempts) {
+            checkAccount(account)
             val response = try {
                 executeRateLimited(request.method) {
+                    checkAccount(account)
                     engine.execute(
                         method = request.method.name,
                         url = buildSimklApiUrl(request.path, request.query),
@@ -108,6 +132,8 @@ internal class SimklApiClient(
                     )
                 }
             } catch (error: CancellationException) {
+                throw error
+            } catch (error: SimklApiException) {
                 throw error
             } catch (error: Throwable) {
                 if (attempt == maxAttempts - 1) {
@@ -127,6 +153,14 @@ internal class SimklApiClient(
                 response = response,
                 attempt = attempt + 1,
             )
+            checkAccount(account)
+            if (response.body.endsWith(TRUNCATED_BODY_MARKER)) {
+                throw SimklApiException(
+                    status = response.status,
+                    errorCode = "response_too_large",
+                    message = "The Simkl answer is too large",
+                )
+            }
 
             // Simkl names the per-user write lock RATE_LIMIT (the docs' 400) while the per-second
             // burst is lowercase, so one case-insensitive compare covers both.
@@ -143,9 +177,9 @@ internal class SimklApiClient(
             }
 
             when (classifySimklResponse(response.status, request.scrobbleStopConflictIsSuccess)) {
-                SimklResponseAction.SUCCESS -> return@withLock response.toApiResponse()
+                SimklResponseAction.SUCCESS -> return response.toApiResponse()
                 SimklResponseAction.SOFT_SUCCESS -> {
-                    return@withLock response.toApiResponse(isSoftSuccess = true)
+                    return response.toApiResponse(isSoftSuccess = true)
                 }
                 SimklResponseAction.REAUTHENTICATE -> {
                     if (request.requiresAuthentication) onUnauthorized()
@@ -250,6 +284,7 @@ internal object SimklApi {
             },
             accessToken = SimklAuthRepository::authorizedAccessToken,
             onUnauthorized = SimklAuthRepository::onUnauthorizedResponse,
+            activeAccount = SimklAuthRepository::activeAccount,
         )
     }
 }

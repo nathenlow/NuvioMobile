@@ -25,6 +25,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
+import kotlin.time.Clock
 
 data class ServersUiState(
     val connections: List<ServerConnection> = emptyList(),
@@ -56,6 +57,7 @@ object ServerRepository {
     private var syncState = ServerSyncState()
     private var localVersion = 0L
     private val renewals = mutableMapOf<String, Mutex>()
+    private val relocatedAt = mutableMapOf<String, Long>()
     private val _localChanges = MutableSharedFlow<Int>(extraBufferCapacity = 8)
     val localChanges: SharedFlow<Int> = _localChanges.asSharedFlow()
 
@@ -127,9 +129,12 @@ object ServerRepository {
             try {
                 block(provider, current)
             } catch (error: ServerException) {
-                if (error.failure != ServerFailure.AUTH_REQUIRED) throw error
-                val renewed = renewed(provider, current, error) ?: throw error
-                block(provider, renewed)
+                val usable = when (error.failure) {
+                    ServerFailure.AUTH_REQUIRED -> renewed(provider, current, error)
+                    ServerFailure.UNREACHABLE -> relocated(provider, current)
+                    else -> null
+                } ?: throw error
+                block(provider, usable)
             }.also {
                 if (startedGeneration != generation) throw CancellationException("Server scope changed")
                 setFailure(connectionId, null)
@@ -186,6 +191,34 @@ object ServerRepository {
         }
     }
 
+    /**
+     * [session] at the address its server answers on now, or null when it can't be found. One search at a time per
+     * connection, and not again within [RELOCATE_INTERVAL_MS], as a server that is off can't be found either.
+     */
+    private suspend fun relocated(provider: ServerProvider, session: ServerSession): ServerSession? {
+        val connectionId = session.connection.id
+        val mutex = synchronized(lock) { renewals.getOrPut(connectionId) { Mutex() } }
+        return mutex.withLock {
+            val latest = session(connectionId) ?: return@withLock null
+            if (latest.connection.address != session.connection.address) return@withLock latest
+            val now = Clock.System.now().toEpochMilliseconds()
+            if (relocatedAt[connectionId]?.let { now - it in 0 until RELOCATE_INTERVAL_MS } == true) return@withLock null
+            relocatedAt[connectionId] = now
+            val startedGeneration = generation
+            val found = provider.findServer(latest) ?: return@withLock null
+            if (startedGeneration != generation) return@withLock null
+            val moved = latest.connection.copy(address = found.address, addresses = found.addresses)
+            if (moved != latest.connection) {
+                // Not a change to the setup: calls running for other connections carry on.
+                saveConnections(
+                    _uiState.value.connections.map { if (it.id == connectionId) moved else it },
+                    invalidate = false,
+                )
+            }
+            ServerSession(moved, latest.token)
+        }
+    }
+
     /** Saves [token] only while [profileId] is loaded and the connection still holds [previous]. */
     private fun replaceToken(profileId: Int, connection: ServerConnection, previous: String, token: String): Boolean {
         val saved = synchronized(lock) {
@@ -230,6 +263,7 @@ object ServerRepository {
             enabled = true,
             useCatalogMetadata = existing?.useCatalogMetadata ?: false,
             importWatchState = existing?.importWatchState ?: false,
+            addresses = signIn.addresses,
         )
         val libraries = provider.libraries(ServerSession(draft, signIn.token))
         if (startedGeneration != generation || profileId != loadedProfileId) {
@@ -330,7 +364,7 @@ object ServerRepository {
                 local?.let { setFailure(it.id, null) }
                 changed = true
             }
-            server.toConnection(id, credentialRef)
+            server.toConnection(id, credentialRef).copy(addresses = local?.addresses.orEmpty())
         }
         val offered = snapshot.servers.mapTo(mutableSetOf()) { it.key }
         val deviceOnly = current.filter {
@@ -388,9 +422,7 @@ object ServerRepository {
                 json.encodeToString(ListSerializer(ServerConnection.serializer()), connections),
             )
         }.onFailure { log.w(it) { "Unable to save server connections" } }
-        if (invalidate) {
-            generation++
-            }
+        if (invalidate) generation++
         _uiState.update { it.copy(connections = connections, revision = it.revision + 1) }
         if (local) _localChanges.tryEmit(profileId)
     }
@@ -444,6 +476,7 @@ object ServerRepository {
     }
 
     private const val MAX_ACCOUNT_TOKEN_LENGTH = 1024
+    private const val RELOCATE_INTERVAL_MS = 60_000L
 
     private fun connectionsKey(profileId: Int) = "profile.$profileId.connections"
 

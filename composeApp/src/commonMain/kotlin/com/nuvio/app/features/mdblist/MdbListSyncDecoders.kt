@@ -17,7 +17,7 @@ internal fun decodeMdbListActivities(body: String): MdbListActivities {
 
 internal fun decodeMdbListPlayback(body: String): List<MdbListPlayback> {
     val payload = mdbListResponseElement(body) as? JsonArray ?: throw MdbListDecodingException()
-    return payload.map { item ->
+    return payload.mapNotNull { item ->
         val row = item.objectValue()
         val type = when (row.text("type")) {
             "movie" -> MdbListItemType.MOVIE
@@ -25,10 +25,10 @@ internal fun decodeMdbListPlayback(body: String): List<MdbListPlayback> {
             else -> throw MdbListDecodingException()
         }
         val episode = row.objectValue("episode")
-        val media = decodeMdbListMedia(
+        val media = decodeMdbListMediaOrNull(
             row.objectValue(if (type == MdbListItemType.MOVIE) "movie" else "show")
                 ?: episode?.objectValue("show") ?: throw MdbListDecodingException()
-        )
+        ) ?: return@mapNotNull null
         val progress = row.text("progress")?.toFloatOrNull()
             ?.takeIf { it.isFinite() && it in 0f..100f } ?: throw MdbListDecodingException()
         val updatedAt = row.timestamp("paused_at", "updated_at")
@@ -58,14 +58,14 @@ internal fun decodeMdbListDropped(body: String, seasons: Boolean): MdbListPage<M
     val payload = mdbListResponseElement(body).objectValue()
     val name = if (seasons) "season" else "show"
     if (!payload.containsKey("${name}s")) throw MdbListDecodingException()
-    val items = payload.arrayValue("${name}s").map { element ->
+    val items = payload.arrayValue("${name}s").mapNotNull { element ->
         val row = element.objectValue()
         val target = row.objectValue(name) ?: throw MdbListDecodingException()
         val parent = if (seasons) row.objectValue("show") ?: target.objectValue("show") else target
         val number = if (seasons) {
             target.integer("number", "season")?.takeIf { it >= 0 } ?: throw MdbListDecodingException()
         } else null
-        MdbListDroppedRecord(decodeMdbListIds(parent ?: throw MdbListDecodingException()), number)
+        decodeMdbListIdsOrNull(parent ?: throw MdbListDecodingException())?.let { MdbListDroppedRecord(it, number) }
     }
     return mdbListPage(payload, items)
 }
@@ -100,7 +100,8 @@ internal fun decodeMdbListJournal(body: String): MdbListPage<MdbListJournalRecor
         if (!removed && watchedAt == null) throw MdbListDecodingException()
         MdbListJournalRecord(
             type = type,
-            ids = decodeMdbListIds(row.objectValue("ids") ?: throw MdbListDecodingException()),
+            ids = decodeMdbListIdsOrNull(row.objectValue("ids") ?: throw MdbListDecodingException())
+                ?: return@mapNotNull null,
             removed = removed,
             actionAt = row.timestamp("action_at") ?: throw MdbListDecodingException(),
             watchedAt = watchedAt,

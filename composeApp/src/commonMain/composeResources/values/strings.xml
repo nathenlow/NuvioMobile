@@ -76,6 +76,8 @@
     <string name="addons_section_installed">Installed Addons</string>
     <string name="addons_reload_all_profiles">Reload addons for all profiles</string>
     <string name="addons_reload_all_profiles_busy">Reloading…</string>
+    <string name="addons_reload_all_profiles_failed">%1$d could not be reloaded</string>
+    <string name="addons_reload_all_profiles_unlisted">The other profiles could not be checked</string>
     <string name="addons_reload_all_profiles_done">Reloaded %1$d addons across all profiles</string>
     <string name="addons_section_overview">Overview</string>
     <string name="addons_summary_id_rules">%1$d id rules</string>
@@ -2449,6 +2451,7 @@
     <string name="plugins_repository_already_installed">That plugin repository is already installed.</string>
     <string name="plugins_repository_install_failed">Unable to install plugin repository</string>
     <string name="plugins_repository_refresh_failed">Unable to refresh repository</string>
+    <string name="plugins_repository_partly_refreshed">Some providers could not be downloaded</string>
     <string name="plugins_section_add_repo">ADD REPOSITORY</string>
     <string name="plugins_section_installed_repos">INSTALLED REPOSITORIES</string>
     <string name="plugins_section_overview">OVERVIEW</string>
