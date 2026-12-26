@@ -1812,6 +1812,7 @@ fun MetaDetailsScreen(
                                 trailerType = selectedTrailer?.type.orEmpty(),
                                 contentTitle = meta.name,
                                 playbackSource = trailerPlaybackSource,
+                                requestToken = trailerRequestToken,
                                 isLoading = trailerLoading,
                                 errorMessage = trailerErrorMessage,
                                 onDismiss = {

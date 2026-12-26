@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import com.nuvio.app.core.ui.collectMappedAsState
-import com.nuvio.app.features.details.MetaDetailsUiState
+import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.p2p.P2pConsentDialog
@@ -96,7 +96,7 @@ internal fun PlayerScreenModalHosts(
     onEpisodesPanelDismissed: () -> Unit,
     showSubmitIntroModal: Boolean,
     activeVideoId: String?,
-    metaUiState: MetaDetailsUiState,
+    playingMeta: MetaDetails?,
     displayedPositionMs: Long,
     submitIntroSegmentType: String,
     onSubmitIntroSegmentTypeChanged: (String) -> Unit,
@@ -241,7 +241,7 @@ internal fun PlayerScreenModalHosts(
     val episode = activeEpisodeNumber
     val imdbId = activeVideoId?.split(":")?.firstOrNull()?.takeIf { it.startsWith("tt") }
         ?: parentMetaId.takeIf { it.startsWith("tt") }
-        ?: metaUiState.meta?.id?.takeIf { it.startsWith("tt") }
+        ?: playingMeta?.imdbId?.takeIf { it.startsWith("tt") }
 
     if (showSubmitIntroModal && season != null && episode != null && !imdbId.isNullOrBlank()) {
         com.nuvio.app.features.player.skip.SubmitIntroDialog(

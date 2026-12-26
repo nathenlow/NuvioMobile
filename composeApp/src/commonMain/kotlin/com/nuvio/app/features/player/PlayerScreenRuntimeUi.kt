@@ -846,7 +846,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         },
         showSubmitIntroModal = showSubmitIntroModal,
         activeVideoId = activeVideoId,
-        metaUiState = metaUiState,
+        playingMeta = playingMeta,
         displayedPositionMs = displayedPositionMs,
         submitIntroSegmentType = submitIntroSegmentType,
         onSubmitIntroSegmentTypeChanged = { submitIntroSegmentType = it },

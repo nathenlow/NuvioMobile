@@ -729,8 +729,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             // Bounded so a slow provider never stalls the player.
             val intervals = withTimeoutOrNull(SKIP_INTERVAL_RESOLVE_TIMEOUT_MS) {
                 val imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
-                    ?: (metaUiState.meta ?: playerMeta)
-                        ?.takeIf { it.id == parentMetaId }
+                    ?: playingMeta
                         ?.imdbId
                         ?.takeIf { it.startsWith("tt") }
                 when {
@@ -964,8 +963,7 @@ private suspend fun PlayerScreenRuntime.resolveCreditsMarkerIntervals(
     val episode = activeEpisodeNumber
     if (season == null || episode == null || vid == null) return emptyList()
     val imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
-        ?: (metaUiState.meta ?: playerMeta)
-            ?.takeIf { it.id == parentMetaId }
+        ?: playingMeta
             ?.imdbId
             ?.takeIf { it.startsWith("tt") }
     return when {

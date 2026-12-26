@@ -1,15 +1,16 @@
 package com.nuvio.app.features.details
 
 import co.touchlab.kermit.Logger
-import com.nuvio.app.features.addons.AddonManifest
+import com.nuvio.app.core.cache.ExpiringCache
 import com.nuvio.app.core.network.NetworkStatusRepository
+import com.nuvio.app.core.poster.withCustomPosterUrls
+import com.nuvio.app.features.addons.AddonManifest
 import com.nuvio.app.features.addons.AddonRepository
-import com.nuvio.app.features.downloads.savedTitleDetails
 import com.nuvio.app.features.addons.buildAddonResourceUrl
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.fetchAddonResponseText
-import com.nuvio.app.core.poster.withCustomPosterUrls
 import com.nuvio.app.features.addons.supportsResource
+import com.nuvio.app.features.downloads.savedTitleDetails
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.filterReleasedItems
 import com.nuvio.app.features.mdblist.MdbListMetadataService
@@ -22,16 +23,19 @@ import com.nuvio.app.features.servers.serverFailure
 import com.nuvio.app.features.tmdb.TmdbMetadataService
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
+import com.nuvio.app.features.tmdb.noteTmdbFailure
+import com.nuvio.app.features.tmdb.trackTmdbFetches
+import com.nuvio.app.features.tracking.TrackingSettingsRepository
+import com.nuvio.app.features.trakt.MoreLikeThisSourcePreference
 import com.nuvio.app.features.trakt.TraktAuthRepository
 import com.nuvio.app.features.trakt.TraktConnectionMode
 import com.nuvio.app.features.trakt.TraktRelatedRepository
-import com.nuvio.app.features.trakt.MoreLikeThisSourcePreference
-import com.nuvio.app.features.tracking.TrackingSettingsRepository
 import com.nuvio.app.features.trakt.shouldUseTraktMoreLikeThis
 import com.nuvio.app.features.watchprogress.CurrentDateProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,7 +59,22 @@ object MetaDetailsRepository {
     private val _uiState = MutableStateFlow(MetaDetailsUiState())
     val uiState: StateFlow<MetaDetailsUiState> = _uiState.asStateFlow()
     private var activeRequestKey: String? = null
-    private val cachedMetaByRequestKey = mutableMapOf<String, CachedMetaEntry>()
+    private var loadJob: Job? = null
+    private var loadingTitle: Pair<String, String>? = null
+    private val cachedMetaByRequestKey = ExpiringCache<String, CachedMetaEntry>(maxEntries = 300, ttlMs = META_TTL_MS)
+
+    /** Only the last title asked for may change what the page shows. */
+    private fun startLoad(type: String, id: String, block: suspend () -> Unit) {
+        loadJob?.cancel()
+        loadingTitle = type to id
+        loadJob = scope.launch { block() }
+    }
+
+    private fun show(requestKey: String, state: MetaDetailsUiState) {
+        loadJob?.cancel()
+        _uiState.value = state
+        activeRequestKey = requestKey
+    }
 
     /** Set while the page shows details saved with downloads, so coming back online loads the real ones. */
     private var offlineFallbackKey: String? = null
@@ -72,7 +91,7 @@ object MetaDetailsRepository {
         log.d { "load() called — type=$type id=$id" }
         val requestKey = "$type:$id"
         ServerItemRef.parse(id)?.let { ref ->
-            loadServerMeta(requestKey, ref)
+            loadServerMeta(type, id, ref)
             return
         }
         val currentState = _uiState.value
@@ -83,15 +102,13 @@ object MetaDetailsRepository {
             cachedEntry.metaScreenMeta
                 ?.takeIf { cachedEntry.metaScreenSettingsFingerprint == metaScreenSettingsFingerprint }
                 ?.let { cachedMeta ->
-                    _uiState.value = MetaDetailsUiState(meta = cachedMeta.withUnreleasedFilter())
-                    activeRequestKey = requestKey
+                    show(requestKey, MetaDetailsUiState(meta = cachedMeta.withUnreleasedFilter()))
                     return
                 }
 
             val cachedBaseMeta = cachedEntry.baseMeta
             if (!shouldEnrichForMetaScreen(cachedBaseMeta, id, mdbListSettings)) {
-                _uiState.value = MetaDetailsUiState(meta = cachedBaseMeta.withUnreleasedFilter())
-                activeRequestKey = requestKey
+                show(requestKey, MetaDetailsUiState(meta = cachedBaseMeta.withUnreleasedFilter()))
                 return
             }
 
@@ -106,7 +123,7 @@ object MetaDetailsRepository {
                 meta = cachedBaseMeta,
             )
 
-            scope.launch {
+            startLoad(type, id) {
                 val enrichedMeta = withContext(Dispatchers.Default) {
                     enrichForMetaScreen(
                         requestKey = requestKey,
@@ -127,15 +144,7 @@ object MetaDetailsRepository {
             NetworkStatusRepository.uiState.value.isOfflineLike &&
             publishOfflineFallback(requestKey, id)
         ) {
-            return
-        }
-
-        if (
-            currentState.meta?.type == type && currentState.meta.id == id && !currentState.isLoading &&
-            offlineFallbackKey != requestKey
-        ) {
-            log.d { "Skipping reload for cached meta — type=$type id=$id" }
-            activeRequestKey = requestKey
+            loadJob?.cancel()
             return
         }
 
@@ -144,70 +153,52 @@ object MetaDetailsRepository {
             return
         }
 
+        // Details that ran out of the cache stay on the page while they are fetched again.
+        val shown = currentState.meta?.takeIf {
+            it.type == type && it.id == id && !currentState.isSavedCopy && offlineFallbackKey != requestKey
+        }
         activeRequestKey = requestKey
         offlineFallbackKey = null
-        _uiState.value = MetaDetailsUiState(isLoading = true)
+        _uiState.value = MetaDetailsUiState(isLoading = true, meta = shown)
 
-        scope.launch {
+        startLoad(type, id) {
             val metaLookupId = resolveMetaLookupId(itemId = id, itemType = type)
             val manifests = findReadyMetaManifests(type = type, id = metaLookupId)
-
-            if (manifests.isEmpty()) {
-                val tmdbMeta = tryFetchTmdbFallbackMeta(type = type, id = id)
-                if (tmdbMeta != null) {
-                    publishLoadedMeta(
-                        requestKey = requestKey,
-                        meta = tmdbMeta,
-                        fallbackItemId = id,
-                        fallbackItemType = type,
-                        mdbListSettings = mdbListSettings,
-                        metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
-                    )
-                    return@launch
-                }
-
-                log.w { "No addon provides meta for type=$type id=$id" }
-                if (publishOfflineFallback(requestKey, id)) return@launch
-                _uiState.value = MetaDetailsUiState(
-                    errorMessage = getString(Res.string.details_no_addon_meta),
-                )
-                activeRequestKey = null
-                return@launch
-            }
-
-            val result = withContext(Dispatchers.Default) {
-                resolveMetaFromManifests(type, manifests) { manifest ->
-                    tryFetchMeta(manifest, type, metaLookupId, includeMdbList = false)
+            val fromAddons = trackTmdbFetches {
+                withContext(Dispatchers.Default) {
+                    resolveMetaFromManifests(type, manifests) { manifest ->
+                        tryFetchMeta(manifest, type, metaLookupId, includeMdbList = false)
+                    }
                 }
             }
-            if (result != null) {
+            val result = fromAddons.takeIf { it.value != null }
+                ?: trackTmdbFetches { tryFetchTmdbFallbackMeta(type = type, id = id) }
+            val meta = result.value
+            if (meta != null) {
                 publishLoadedMeta(
                     requestKey = requestKey,
-                    meta = result,
-                    fallbackItemId = metaLookupId,
+                    meta = meta,
+                    complete = result.complete,
+                    fallbackItemId = if (result === fromAddons) metaLookupId else id,
                     fallbackItemType = type,
                     mdbListSettings = mdbListSettings,
                     metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
                 )
-                return@launch
+                return@startLoad
             }
 
-            val tmdbMeta = tryFetchTmdbFallbackMeta(type = type, id = id)
-            if (tmdbMeta != null) {
-                publishLoadedMeta(
-                    requestKey = requestKey,
-                    meta = tmdbMeta,
-                    fallbackItemId = id,
-                    fallbackItemType = type,
-                    mdbListSettings = mdbListSettings,
-                    metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
-                )
-                return@launch
+            if (shown != null) {
+                // Tried again when this short-lived entry runs out.
+                cachedMetaByRequestKey.put(requestKey, CachedMetaEntry(baseMeta = shown), INCOMPLETE_META_TTL_MS)
+                _uiState.value = MetaDetailsUiState(meta = shown)
+                return@startLoad
             }
-
-            if (publishOfflineFallback(requestKey, id)) return@launch
+            if (manifests.isEmpty()) log.w { "No addon provides meta for type=$type id=$id" }
+            if (publishOfflineFallback(requestKey, id)) return@startLoad
             _uiState.value = MetaDetailsUiState(
-                errorMessage = getString(Res.string.details_load_failed_all_addons),
+                errorMessage = getString(
+                    if (manifests.isEmpty()) Res.string.details_no_addon_meta else Res.string.details_load_failed_all_addons,
+                ),
             )
             activeRequestKey = null
         }
@@ -227,9 +218,13 @@ object MetaDetailsRepository {
     }
 
     fun clear() {
+        val interrupted = loadingTitle.takeIf { loadJob?.isActive == true }
+        loadJob?.cancel()
         activeRequestKey = null
         cachedMetaByRequestKey.clear()
         _uiState.value = MetaDetailsUiState()
+        // The page that was loading does not ask again by itself.
+        interrupted?.let { (type, id) -> scope.launch { load(type, id) } }
     }
 
     suspend fun fetch(type: String, id: String, cacheResult: Boolean = true): MetaDetails? {
@@ -245,29 +240,29 @@ object MetaDetailsRepository {
         val metaLookupId = resolveMetaLookupId(itemId = id, itemType = type)
         val manifests = findReadyMetaManifests(type = type, id = metaLookupId)
 
-        val meta = resolveMetaFromManifests(type, manifests) { manifest ->
-            withTimeoutOrNull(FETCH_TIMEOUT_MS) {
-                tryFetchMeta(manifest, type, metaLookupId, includeMdbList = false)
-            }
+        val result = trackTmdbFetches {
+            resolveMetaFromManifests(type, manifests) { manifest ->
+                tryFetchMeta(manifest, type, metaLookupId, includeMdbList = false, addonTimeoutMs = FETCH_TIMEOUT_MS)
+            } ?: tryFetchTmdbFallbackMeta(type = type, id = id)
         }
-
-        return (meta ?: tryFetchTmdbFallbackMeta(type = type, id = id))?.also { result ->
-            if (cacheResult) {
-                cachedMetaByRequestKey[requestKey] = CachedMetaEntry(baseMeta = result)
-            }
-        }
+        val meta = result.value ?: return null
+        if (cacheResult) cachedMetaByRequestKey.put(requestKey, CachedMetaEntry(baseMeta = meta), metaTtlMs(result.complete))
+        return meta
     }
 
-    private fun loadServerMeta(requestKey: String, ref: ServerItemRef) {
+    private fun metaTtlMs(complete: Boolean): Long = if (complete) META_TTL_MS else INCOMPLETE_META_TTL_MS
+
+    private fun loadServerMeta(type: String, id: String, ref: ServerItemRef) {
+        val requestKey = "$type:$id"
         if (_uiState.value.isLoading && activeRequestKey == requestKey) return
         activeRequestKey = requestKey
         _uiState.value = MetaDetailsUiState(
             isLoading = true,
             meta = cachedMetaByRequestKey[requestKey]?.baseMeta,
         )
-        scope.launch {
+        startLoad(type, id) {
             val result = runCatching { ServerCatalog.details(ref) }
-            if (activeRequestKey != requestKey) return@launch
+            if (activeRequestKey != requestKey) return@startLoad
             result.fold(
                 onSuccess = { details ->
                     val meta = details.meta
@@ -289,6 +284,9 @@ object MetaDetailsRepository {
         }
     }
 
+    private const val META_TTL_MS = 60L * 60L * 1_000L
+    /** For details that miss a part, such as when TMDB did not answer in time. */
+    private const val INCOMPLETE_META_TTL_MS = 2L * 60L * 1_000L
     private const val FETCH_TIMEOUT_MS = 5_000L
     private const val METADATA_PROVIDER_READY_TIMEOUT_MS = 10_000L
     private const val TMDB_ENRICH_TIMEOUT_MS = 5_000L
@@ -299,6 +297,7 @@ object MetaDetailsRepository {
         type: String,
         id: String,
         includeMdbList: Boolean,
+        addonTimeoutMs: Long? = null,
     ): MetaDetails? {
         val url = buildAddonResourceUrl(
             manifestUrl = manifest.transportUrl,
@@ -309,8 +308,12 @@ object MetaDetailsRepository {
 
         return try {
             TmdbSettingsRepository.ensureLoaded()
-            log.d { "Fetching meta from: $url" }
-            val payload = fetchAddonResponseText(url)
+            log.d { "Fetching meta from ${manifest.name}" }
+            val payload = if (addonTimeoutMs == null) {
+                fetchAddonResponseText(url)
+            } else {
+                withTimeoutOrNull(addonTimeoutMs) { fetchAddonResponseText(url) } ?: return null
+            }
             log.d { "Raw payload length=${payload.length}, first 500 chars: ${payload.take(500)}" }
             val result = MetaDetailsParser.parse(payload)
             val tmdbEnriched = withTimeoutOrNull(TMDB_ENRICH_TIMEOUT_MS) {
@@ -319,7 +322,7 @@ object MetaDetailsRepository {
                     fallbackItemId = id,
                     settings = TmdbSettingsRepository.snapshot(),
                 )
-            } ?: result
+            } ?: result.also { noteTmdbFailure() }
             val enriched = if (includeMdbList) {
                 MdbListSettingsRepository.ensureLoaded()
                 withTimeoutOrNull(MDBLIST_ENRICH_TIMEOUT_MS) {
@@ -340,7 +343,7 @@ object MetaDetailsRepository {
             enriched
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            log.e(e) { "Failed to fetch/parse meta from $url (manifest=${manifest.transportUrl})" }
+            log.e(e) { "Failed to fetch/parse meta from ${manifest.name}" }
             null
         }
     }
@@ -400,13 +403,13 @@ object MetaDetailsRepository {
     private suspend fun publishLoadedMeta(
         requestKey: String,
         meta: MetaDetails,
+        complete: Boolean,
         fallbackItemId: String,
         fallbackItemType: String,
         mdbListSettings: com.nuvio.app.features.mdblist.MdbListSettings,
         metaScreenSettingsFingerprint: String,
     ) {
-        val cachedEntry = CachedMetaEntry(baseMeta = meta)
-        cachedMetaByRequestKey[requestKey] = cachedEntry
+        cachedMetaByRequestKey.put(requestKey, CachedMetaEntry(baseMeta = meta), metaTtlMs(complete))
 
         if (!shouldEnrichForMetaScreen(meta, fallbackItemId, mdbListSettings)) {
             _uiState.value = MetaDetailsUiState(meta = meta.withUnreleasedFilter())
@@ -428,10 +431,6 @@ object MetaDetailsRepository {
                 settingsFingerprint = metaScreenSettingsFingerprint,
             )
         }
-        cachedMetaByRequestKey[requestKey] = cachedEntry.copy(
-            metaScreenMeta = enrichedMeta,
-            metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
-        )
         _uiState.value = MetaDetailsUiState(meta = enrichedMeta.withUnreleasedFilter())
         activeRequestKey = requestKey
     }
@@ -457,16 +456,9 @@ object MetaDetailsRepository {
             fallbackItemType = fallbackItemType,
         )
 
-        cachedMetaByRequestKey[requestKey] = cachedMetaByRequestKey[requestKey]
-            ?.copy(
-                metaScreenMeta = enrichedMeta,
-                metaScreenSettingsFingerprint = settingsFingerprint,
-            )
-            ?: CachedMetaEntry(
-                baseMeta = meta,
-                metaScreenMeta = enrichedMeta,
-                metaScreenSettingsFingerprint = settingsFingerprint,
-            )
+        cachedMetaByRequestKey.update(requestKey) {
+            it.copy(metaScreenMeta = enrichedMeta, metaScreenSettingsFingerprint = settingsFingerprint)
+        }
 
         return enrichedMeta
     }
@@ -653,8 +645,19 @@ object MetaDetailsRepository {
     }
 
    
+    /** The loaded title that [videoId] belongs to, which need not be the one opened last. */
+    private fun titleOfVideo(videoId: String): MetaDetails? {
+        val parts = videoId.split(":")
+        val titleId = if (parts.size >= 3) parts.dropLast(2).joinToString(":") else videoId
+        fun MetaDetails.owns(): Boolean =
+            id == videoId || id == titleId || imdbId == titleId ||
+                videos.any { it.id == videoId || it.id.startsWith("$titleId:") }
+        return _uiState.value.meta?.takeIf { it.owns() }
+            ?: cachedMetaByRequestKey.firstOrNull { _, entry -> entry.baseMeta.owns() }?.baseMeta
+    }
+
     fun findEmbeddedStreams(videoId: String): List<com.nuvio.app.features.streams.StreamItem> {
-        val meta = _uiState.value.meta ?: return emptyList()
+        val meta = titleOfVideo(videoId) ?: return emptyList()
         val videosWithStreams = meta.videos.filter { it.streams.isNotEmpty() }
         if (videosWithStreams.isEmpty()) return emptyList()
 

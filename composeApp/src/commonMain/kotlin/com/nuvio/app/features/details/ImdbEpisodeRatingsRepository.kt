@@ -47,14 +47,14 @@ object ImdbEpisodeRatingsRepository {
         val deferred = mutex.withLock {
             inFlight[cacheKey] ?: scope.async {
                 try {
-                    fetchEpisodeRatings(tmdbId = normalizedTmdbId).also { episodes ->
+                    fetchEpisodeRatings(tmdbId = normalizedTmdbId)?.also { episodes ->
                         mutex.withLock {
                             cache[cacheKey] = CacheEntry(
                                 episodes = episodes,
                                 expiresAtMs = currentTimeMs() + CACHE_TTL_MS,
                             )
                         }
-                    }
+                    }.orEmpty()
                 } finally {
                     mutex.withLock {
                         inFlight.remove(cacheKey)
@@ -73,13 +73,9 @@ object ImdbEpisodeRatingsRepository {
         inFlight.clear()
     }
 
-    private suspend fun fetchEpisodeRatings(tmdbId: Int?): List<ExternalEpisodeRating> {
-        if (tmdbId != null) {
-            return toEpisodeRatings(SeriesGraphApi.getSeasonRatings(tmdbId))
-        }
-
-        return emptyList()
-    }
+    /** Null when there is no answer to keep: the request failed, or the TMDB id is not known yet. */
+    private suspend fun fetchEpisodeRatings(tmdbId: Int?): List<ExternalEpisodeRating>? =
+        tmdbId?.let { SeriesGraphApi.getSeasonRatings(it) }?.let(::toEpisodeRatings)
 
     private fun toEpisodeRatings(payload: List<SeriesGraphSeasonRatingsDto>): List<ExternalEpisodeRating> =
         payload.flatMap { season ->

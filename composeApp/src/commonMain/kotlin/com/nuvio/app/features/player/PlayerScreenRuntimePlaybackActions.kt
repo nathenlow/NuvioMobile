@@ -250,8 +250,7 @@ internal fun PlayerScreenRuntime.snapshotTrackingScrobbleItemInputs(): TrackingS
         episodeTitle = activeEpisodeTitle,
     )
     if (!ServerItemRef.isServerId(parentMetaId)) return inputs
-    val imdbId = (metaUiState.meta ?: playerMeta)
-        ?.takeIf { it.id == parentMetaId }
+    val imdbId = playingMeta
         ?.imdbId
         ?.takeIf { it.startsWith("tt") }
     return if (imdbId != null) inputs.copy(parentMetaId = imdbId, videoId = null) else inputs.copy(title = "")
@@ -603,8 +602,7 @@ internal suspend fun PlayerScreenRuntime.resolveParentalGuideImdbId(): String? {
     val candidates = listOf(parentMetaId, activeVideoId)
     candidates.firstNotNullOfOrNull(::extractParentalGuideImdbId)?.let { return it }
     // Fallback: use imdb_id from addon meta response
-    val metaImdbId = (metaUiState.meta ?: playerMeta)
-        ?.takeIf { it.id == parentMetaId }
+    val metaImdbId = playingMeta
         ?.imdbId
         ?.takeIf { it.startsWith("tt") }
     if (metaImdbId != null) return metaImdbId

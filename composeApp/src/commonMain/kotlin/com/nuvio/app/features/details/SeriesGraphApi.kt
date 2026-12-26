@@ -8,7 +8,8 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 
 internal object SeriesGraphApi {
-    suspend fun getSeasonRatings(tmdbId: Int): List<SeriesGraphSeasonRatingsDto> =
+    /** Null when the request failed. */
+    suspend fun getSeasonRatings(tmdbId: Int): List<SeriesGraphSeasonRatingsDto>? =
         requestSeasonRatings(
             baseUrl = ImdbEpisodeRatingsConfig.IMDB_RATINGS_API_BASE_URL,
             showId = tmdbId.toString(),
@@ -36,7 +37,7 @@ private val seriesGraphJson = Json { ignoreUnknownKeys = true }
 private suspend fun requestSeasonRatings(
     baseUrl: String,
     showId: String,
-): List<SeriesGraphSeasonRatingsDto> {
+): List<SeriesGraphSeasonRatingsDto>? {
     val resolvedBaseUrl = baseUrl.trim().trimEnd('/')
     if (resolvedBaseUrl.isBlank()) return emptyList()
 
@@ -47,12 +48,14 @@ private suspend fun requestSeasonRatings(
             headers = mapOf("Accept" to "application/json"),
             body = "",
         )
+        if (response.status == 404) return emptyList()
         if (response.status !in 200..299 || response.body.isBlank()) {
             seriesGraphLog.w { "Season ratings request failed for $showId (${response.status})" }
-            return emptyList()
+            return null
         }
         seriesGraphJson.decodeFromString<List<SeriesGraphSeasonRatingsDto>>(response.body)
     }.onFailure { error ->
+        if (error is kotlinx.coroutines.CancellationException) throw error
         seriesGraphLog.w(error) { "Season ratings request failed for $showId" }
-    }.getOrDefault(emptyList())
+    }.getOrNull()
 }
