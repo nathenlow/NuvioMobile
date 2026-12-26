@@ -45,25 +45,27 @@ suspend fun prepareExternalPlayerLaunch(
 ): ExternalPlayerPlaybackRequest = coroutineScope {
     var result = request.copy(skipSegmentsJson = null, contentEndSeconds = null)
 
-    val subtitlesDeferred = if (forwardSubtitles && !preferredLanguage.equals(SubtitleLanguageOption.NONE, ignoreCase = true)) {
+    // "Device language" is a setting, not a language: the targets are the real ones.
+    val languageTargets = if (forwardSubtitles && !preferredLanguage.equals(SubtitleLanguageOption.NONE, ignoreCase = true)) {
+        preferredSubtitleTargets(preferredLanguage, secondaryLanguage)
+    } else {
+        emptyList()
+    }
+    val subtitlesDeferred = if (languageTargets.isNotEmpty()) {
         async {
             onOverlayMessage(getString(Res.string.player_external_loading_subtitles))
 
             val downloadedSubtitles = DownloadSubtitles.localSubtitles(request.sourceUrl)
             val subtitles = if (downloadedSubtitles.isNotEmpty()) {
                 downloadedSubtitles
-                    .filter {
-                        languageMatchesPreference(it.language, preferredLanguage) ||
-                            (secondaryLanguage != null && languageMatchesPreference(it.language, secondaryLanguage))
-                    }
+                    .inPreferredLanguages(languageTargets) { it.language }
                     .map { SubtitleInput(it.url, it.name ?: it.language, it.language) }
                     .ifEmpty { null }
             } else {
                 SubtitleForwarder.fetchForExternalPlayer(
                     type = type,
                     videoId = videoId,
-                    preferredLanguage = preferredLanguage,
-                    secondaryLanguage = secondaryLanguage,
+                    languageTargets = languageTargets,
                     extras = subtitleExtras,
                 )
             }

@@ -29,10 +29,7 @@ internal fun PlayerScreenRuntime.playReplacementSource(stream: StreamItem, url: 
         saveDirectStreamForReuse(stream, url, videoId, activeSeasonNumber, activeEpisodeNumber)
     }
     if (activeSourceUrl == autoSelectedSourceUrl) autoSelectedSourceUrl = url
-    if (initialLoadCompleted) {
-        activeInitialPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
-        activeInitialProgressFraction = null
-    }
+    keepPositionForNextSource()
     flushWatchProgress()
     stopActiveP2pStream()
     // A newer engine session has already replaced it; otherwise the source it played is left.
@@ -132,6 +129,8 @@ internal fun PlayerScreenRuntime.tryFallbackToNextSourceAfterError(message: Stri
     val episode = activeEpisodeNumber
     errorMessage = null
 
+    // The source started after all, or the user picked another one meanwhile.
+    fun isOver() = initialLoadCompleted || activeSourceUrl != failedUrl
     sourceFallbackJob = scope.launch {
         try {
             // Joins the shared source search, so results the stream screen already found are reused.
@@ -144,6 +143,7 @@ internal fun PlayerScreenRuntime.tryFallbackToNextSourceAfterError(message: Stri
             )
             var polls = 0
             while (sourceFallbackAttempts < playerSettingsUiState.streamAutoPlayFallbackMaxSources) {
+                if (isOver()) return@launch
                 val state = PlayerStreamsRepository.sourceState.value
                 val next = nextSourceFallbackCandidate(
                     streams = state.groups.flatMap { it.streams },
@@ -177,6 +177,7 @@ internal fun PlayerScreenRuntime.tryFallbackToNextSourceAfterError(message: Stri
                         else -> null
                     }
                 }
+                if (isOver()) return@launch
                 val url = playable?.playableDirectUrl
                 if (playable == null || url.isNullOrBlank() || url == failedUrl) {
                     log.d { "Fallback source from ${next.addonName} has no playable link, trying the next one" }
@@ -189,6 +190,7 @@ internal fun PlayerScreenRuntime.tryFallbackToNextSourceAfterError(message: Stri
         } finally {
             PlayerStreamsRepository.stopSourcesLoading()
         }
+        if (isOver()) return@launch
         // The last source that failed may have been saved for reuse.
         removeFailedStreamFromCache()
         errorMessage = message

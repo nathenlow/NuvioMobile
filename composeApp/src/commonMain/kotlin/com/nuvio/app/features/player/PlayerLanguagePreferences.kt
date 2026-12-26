@@ -446,14 +446,55 @@ fun normalizeLanguageCode(language: String?): String? {
     val primary = raw.substringBefore('-')
     val primaryAlias = LanguageCodeAliases[primary]?.replace('_', '-')?.lowercase()
     val suffix = raw.substringAfter('-', "")
-    return if (suffix.isBlank()) {
+    val code = if (suffix.isBlank()) {
         primaryAlias ?: primary
     } else if (primaryAlias != null && !primaryAlias.contains('-')) {
         "$primaryAlias-$suffix"
     } else {
         primaryAlias ?: "$primary-$suffix"
     }
+    return canonicalRegionalLanguageCode(code)
 }
+
+/**
+ * One code for every way to write the regional variants that matter for subtitles: Latin American
+ * Spanish (es-MX and so on), Brazilian Portuguese, and Traditional and Simplified Chinese. Other
+ * codes keep their region.
+ */
+internal fun canonicalRegionalLanguageCode(code: String): String {
+    val subtags = code.split('-')
+    if (subtags.size < 2) return code
+    val regions = subtags.drop(1)
+    fun hasAny(vararg values: String) = regions.any { it in values }
+    return when (subtags.first()) {
+        "es" -> when {
+            hasAny("es") -> "es"
+            hasAny("419", "la", "lat") || regions.any { it.length == 2 && it.all(Char::isLetter) } -> "es-419"
+            else -> code
+        }
+        "pt" -> when {
+            hasAny("br") -> "pt-br"
+            hasAny("pt") -> "pt"
+            else -> code
+        }
+        "zh" -> when {
+            hasAny("hant", "cht") -> "zh-tw"
+            hasAny("hans", "chs") -> "zh-cn"
+            hasAny("tw", "hk", "mo") -> "zh-tw"
+            hasAny("cn", "sg", "my") -> "zh-cn"
+            else -> code
+        }
+        else -> code
+    }
+}
+
+private val RegionalSubtitleLanguages = setOf("es-419", "pt-br", "zh-tw", "zh-cn")
+
+/** [normalizeLanguageCode] for a language to look for: "en-US" has to find a track tagged "en". */
+private fun preferenceLanguageCode(language: String?): String? =
+    normalizeLanguageCode(language)?.let { code ->
+        if (code in RegionalSubtitleLanguages) code else code.substringBefore('-')
+    }
 
 fun languageMatchesPreference(trackLanguage: String?, targetLanguage: String): Boolean {
     val normalizedTrack = normalizeLanguageCode(trackLanguage) ?: return false
@@ -510,7 +551,7 @@ fun resolvePreferredAudioLanguageTargets(
     contentOriginalLanguage: String? = null,
 ): List<String> {
     fun normalize(language: String?): String? {
-        val normalized = normalizeLanguageCode(language)
+        val normalized = preferenceLanguageCode(language)
         return when (normalized) {
             null,
             AudioLanguageOption.DEFAULT,
@@ -563,7 +604,7 @@ fun resolvePreferredSubtitleLanguageTargets(
     deviceLanguages: List<String>,
 ): List<String> {
     fun normalize(language: String?): String? {
-        val normalized = normalizeLanguageCode(language)
+        val normalized = preferenceLanguageCode(language)
         return when (normalized) {
             null,
             SubtitleLanguageOption.NONE,

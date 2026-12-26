@@ -16,6 +16,7 @@ import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.ui.SubtitleView
+import com.nuvio.app.features.streams.redactedForLogs
 import com.nuvio.app.R
 import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.autosync.AutoSyncSyncedSubtitle
@@ -232,7 +233,7 @@ internal class SidecarSubtitleController(
                 if (parseResult.cues.isEmpty()) {
                     Log.w(
                         SIDECAR_TAG,
-                        "Sidecar subtitle parse empty for url=$url urlMime=$urlMimeHint sniffed=$resolvedMime (buffer preserved; no media reload)"
+                        "Sidecar subtitle parse empty for url=${url.redactedForLogs()} urlMime=$urlMimeHint sniffed=$resolvedMime (buffer preserved; no media reload)"
                     )
                     activeSidecarSubtitleKey = null
                     activeSidecarGeneration = 0L
@@ -248,7 +249,7 @@ internal class SidecarSubtitleController(
                 subtitleMimeType = parseResult.effectiveMime
                 Log.d(
                     SIDECAR_TAG,
-                    "Sidecar subtitle ready url=$url cues=${parseResult.cues.size} mime=${parseResult.effectiveMime} source=${parseResult.source} (buffer preserved)"
+                    "Sidecar subtitle ready url=${url.redactedForLogs()} cues=${parseResult.cues.size} mime=${parseResult.effectiveMime} source=${parseResult.source} (buffer preserved)"
                 )
 
                 while (isActive && isCurrent()) {
@@ -261,7 +262,7 @@ internal class SidecarSubtitleController(
                 if (!isCurrent()) return@launch
                 Log.w(
                     SIDECAR_TAG,
-                    "Sidecar subtitle failed url=$url: ${e.message} (buffer preserved; no media reload)"
+                    "Sidecar subtitle failed url=${url.redactedForLogs()}: ${e.message} (buffer preserved; no media reload)"
                 )
                 activeSidecarSubtitleKey = null
                 activeSidecarGeneration = 0L

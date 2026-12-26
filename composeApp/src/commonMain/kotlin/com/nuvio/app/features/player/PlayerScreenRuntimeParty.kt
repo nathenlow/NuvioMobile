@@ -258,8 +258,7 @@ internal fun PlayerScreenRuntime.BindPartyEffects() {
         // System controls follow the same party rules as the in-player controls.
         source?.setSystemControlHandler(object : PlayerSystemControlHandler {
             override fun handleSetPlaying(playing: Boolean): Boolean {
-                if (!isPartySynced) return false
-                setPlaybackPlaying(playing)
+                if (isPartySynced) setPlaybackPlaying(playing) else setLocalPlaybackPlaying(playing)
                 return true
             }
 

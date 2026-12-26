@@ -108,7 +108,9 @@ internal object PlayerPlaybackNetworking {
             baseClient.newBuilder()
                 .addNetworkInterceptor { chain ->
                     val request = chain.request()
-                    if (request.header("Authorization") == null) {
+                    // Dropped on some redirects within a host. Another host must not get the credentials.
+                    val sameHost = request.url.host == chain.call().request().url.host
+                    if (sameHost && request.header("Authorization") == null) {
                         chain.proceed(
                             request.newBuilder()
                                 .header("Authorization", authorization)

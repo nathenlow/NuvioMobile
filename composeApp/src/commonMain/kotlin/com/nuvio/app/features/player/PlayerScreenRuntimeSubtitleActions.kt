@@ -84,7 +84,12 @@ internal fun PlayerScreenRuntime.loadSubtitleAutoSyncCues(force: Boolean = false
             } else {
                 httpGetTextWithHeaders(
                     url = subtitle.url,
-                    headers = sanitizePlaybackHeaders(activeSourceHeaders),
+                    // The stream's headers can hold a token, which is only the stream host's business.
+                    headers = if (isSameHost(subtitle.url, activeSourceUrl)) {
+                        sanitizePlaybackHeaders(activeSourceHeaders)
+                    } else {
+                        emptyMap()
+                    },
                 )
             }
             fixSubtitleSyncCuesForDisplay(PlayerSubtitleCueParser.parse(body, subtitle.url))
@@ -122,3 +127,15 @@ internal fun PlayerScreenRuntime.applySubtitleAutoSyncCue(cue: SubtitleSyncCue) 
         .coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS)
     setSubtitleDelay(newDelayMs)
 }
+
+internal fun isSameHost(firstUrl: String, secondUrl: String?): Boolean {
+    val firstHost = urlHost(firstUrl) ?: return false
+    return firstHost == secondUrl?.let(::urlHost)
+}
+
+private fun urlHost(url: String): String? =
+    url.substringAfter("://", "")
+        .takeWhile { it != '/' && it != '?' && it != '#' }
+        .substringAfterLast('@')
+        .lowercase()
+        .takeIf { it.isNotBlank() }

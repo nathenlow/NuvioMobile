@@ -6,8 +6,10 @@ internal object SubtitleSdhFilter {
         "(?:\\((?=[A-Za-z0-9 '#.,\\\"\\\\\\-\\r\\n]*\\))(?![0-9]*\\))[^)]*\\)|" +
             "（(?=[A-Za-z0-9 '#.,\\\"\\\\\\-\\r\\n]*）)(?![0-9]*）)[^）]*）)[ \\t]*",
     )
+    // A speaker is named in capitals ("NARRATOR:"), as a name of several words ("Man 1:") or in brackets.
+    // One word in sentence case ("Listen: ...") or a phrase is dialogue and stays.
     private val speakerLabel = Regex(
-        "(?m)^([ \\t]*-[ \\t]*)?(?:[A-Za-z0-9 ()'#.,]+|\\[[^]\\r\\n]*]):(?=\\s|$)[ \\t]*",
+        "(?m)^([ \\t]*-[ \\t]*)?(?:(?=[^:\\r\\n]*[A-Z])[A-Z0-9 ()'#.,&/-]+|[A-Z][A-Za-z'.]*(?: (?:[A-Z][A-Za-z'.]*|#?[0-9]+)){1,2}|\\[[^]\\r\\n]*]):(?=\\s|$)[ \\t]*",
     )
 
     fun filter(text: String): String? {

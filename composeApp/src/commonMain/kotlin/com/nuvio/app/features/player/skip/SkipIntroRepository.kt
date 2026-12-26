@@ -45,6 +45,7 @@ object SkipIntroRepository {
 
         val cacheKey = "$imdbId:$season:$episode"
         cache[cacheKey]?.let { return@coroutineScope it }
+        val failuresBefore = SkipLookupFailures.count
 
         val introDbDeferred = async {
             if (introDbConfigured) fetchFromIntroDb(imdbId, season, episode) else emptyList()
@@ -74,7 +75,7 @@ object SkipIntroRepository {
             introDbDeferred.await(),
             aniSkipDeferred.await(),
             animeSkipDeferred.await(),
-        ).also { cache[cacheKey] = it }
+        ).also { if (SkipLookupFailures.count == failuresBefore) cache[cacheKey] = it }
     }
 
     suspend fun getSkipIntervalsForMal(
@@ -90,6 +91,7 @@ object SkipIntroRepository {
 
         val cacheKey = "mal:$malId:$episode"
         cache[cacheKey]?.let { return@coroutineScope it }
+        val failuresBefore = SkipLookupFailures.count
 
         val aniSkipDeferred = async { fetchFromAniSkip(malId, episode) }
 
@@ -120,7 +122,7 @@ object SkipIntroRepository {
         }
 
         return@coroutineScope mergeByPriority(introDb, aniSkipDeferred.await(), animeSkipDeferred.await())
-            .also { cache[cacheKey] = it }
+            .also { if (SkipLookupFailures.count == failuresBefore) cache[cacheKey] = it }
     }
 
     suspend fun getSkipIntervalsForKitsu(
@@ -136,6 +138,7 @@ object SkipIntroRepository {
 
         val cacheKey = "kitsu:$kitsuId:$episode"
         cache[cacheKey]?.let { return@coroutineScope it }
+        val failuresBefore = SkipLookupFailures.count
 
         val simklIdsDeferred = async { SimklIdResolver.resolveIds("kitsu", kitsuId) }
         val simklIds = simklIdsDeferred.await()
@@ -169,7 +172,7 @@ object SkipIntroRepository {
         }
 
         return@coroutineScope mergeByPriority(introDb, aniSkipDeferred.await(), animeSkipDeferred.await())
-            .also { cache[cacheKey] = it }
+            .also { if (SkipLookupFailures.count == failuresBefore) cache[cacheKey] = it }
     }
 
     private fun mergeByPriority(vararg providerResults: List<SkipInterval>): List<SkipInterval> {
@@ -257,13 +260,14 @@ object SkipIntroRepository {
             return if (cached == NO_ID) emptyList() else listOf(cached)
         }
         val query = "{ findShowsByExternalId(service: ANILIST, serviceId: \"$anilistId\") { id } }"
+        val failuresBefore = SkipLookupFailures.count
         val showIds = try {
             SkipIntroApi.queryAnimeSkip(clientId, query)
                 ?.data?.findShowsByExternalId?.map { it.id } ?: emptyList()
         } catch (_: Exception) { emptyList() }
 
         if (showIds.size == 1) animeSkipShowIdCache[anilistId] = showIds[0]
-        else if (showIds.isEmpty()) animeSkipShowIdCache[anilistId] = NO_ID
+        else if (showIds.isEmpty() && SkipLookupFailures.count == failuresBefore) animeSkipShowIdCache[anilistId] = NO_ID
         return showIds
     }
 

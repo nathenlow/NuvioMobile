@@ -181,6 +181,13 @@ internal fun PlayerScreenRuntime.togglePlayback() {
     publishPartyPlayback(positionMs = if (playbackSnapshot.isEnded) 0L else currentPlaybackPositionMs())
 }
 
+/** Plays or pauses outside a party, also when the player was already paused without [PlayerScreenRuntime.shouldPlay] knowing. */
+internal fun PlayerScreenRuntime.setLocalPlaybackPlaying(playing: Boolean) {
+    if (playing) playbackSnapshot.restartPositionMs?.let { playerController?.resumeFromEnd(it) }
+    shouldPlay = playing
+    if (playing) playerController?.play() else playerController?.pause()
+}
+
 /** Sets the requested state; system controls may send pause, skip and play in a row. */
 internal fun PlayerScreenRuntime.setPlaybackPlaying(playing: Boolean) {
     if (playing == shouldPlay && !(playing && playbackSnapshot.endedEarly)) return

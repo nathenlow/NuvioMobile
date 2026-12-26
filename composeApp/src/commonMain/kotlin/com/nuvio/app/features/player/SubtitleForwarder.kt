@@ -1,14 +1,16 @@
 package com.nuvio.app.features.player
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 object SubtitleForwarder {
 
     /**
-     * Fetches addon subtitles for the given content and filters them by the user's
-     * preferred and secondary language. Returns null on failure or timeout for
-     * graceful degradation (external player launches without subtitles).
+     * Fetches addon subtitles for the given content and keeps those in one of [languageTargets],
+     * best language first. An addon that hasn't answered after [timeoutMs] is left out; the
+     * subtitles of the others are still used.
      *
      * Note: this path does **not** trigger lazy hash computation. The caller passes
      * whatever extras are already available (from [StreamBehaviorHints]). Computing
@@ -18,42 +20,40 @@ object SubtitleForwarder {
     suspend fun fetchForExternalPlayer(
         type: String,
         videoId: String,
-        preferredLanguage: String,
-        secondaryLanguage: String?,
+        languageTargets: List<String>,
         extras: SubtitleRequestExtras? = null,
         timeoutMs: Long = 10_000L,
     ): List<SubtitleInput>? {
         return try {
+            SubtitleRepository.fetchAddonSubtitles(type, videoId, extras)
+
+            // Give the internal coroutine a chance to start and set isLoading = true
+            delay(50)
             withTimeoutOrNull(timeoutMs) {
-                SubtitleRepository.fetchAddonSubtitles(type, videoId, extras)
+                SubtitleRepository.isLoading.first { !it }
+            }
 
-                // Give the internal coroutine a chance to start and set isLoading = true
-                kotlinx.coroutines.delay(50)
-
-                // Wait for loading to complete (isLoading goes from true back to false)
-                // If it's already false (fetch completed very quickly or never started), skip waiting
-                if (SubtitleRepository.isLoading.value) {
-                    SubtitleRepository.isLoading.first { !it }
-                }
-
-                val allSubtitles = SubtitleRepository.addonSubtitles.value
-
-                val filtered = allSubtitles.filter { subtitle ->
-                    languageMatchesPreference(subtitle.language, preferredLanguage) ||
-                        (secondaryLanguage != null &&
-                            languageMatchesPreference(subtitle.language, secondaryLanguage))
-                }
-
-                filtered.map { subtitle ->
+            SubtitleRepository.addonSubtitles.value
+                .inPreferredLanguages(languageTargets) { it.language }
+                .map { subtitle ->
                     SubtitleInput(
                         url = subtitle.url,
                         name = subtitle.display,
                         lang = subtitle.language,
                     )
                 }
-            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
     }
 }
+
+/** The items in one of [targets], those in the most wanted language first. */
+internal fun <T> List<T>.inPreferredLanguages(targets: List<String>, language: (T) -> String?): List<T> =
+    mapNotNull { item ->
+        targets.indexOfFirst { languageMatchesPreference(language(item), it) }
+            .takeIf { it >= 0 }
+            ?.let { it to item }
+    }.sortedBy { it.first }.map { it.second }
