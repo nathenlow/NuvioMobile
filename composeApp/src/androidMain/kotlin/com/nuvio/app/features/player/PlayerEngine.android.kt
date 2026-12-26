@@ -386,6 +386,7 @@ private fun ExoPlayerSurface(
         useYoutubeChunkedPlayback,
         externalSubtitles,
         normalizedStreamType,
+        isLocalFileSource,
         playerSettings.vodCacheEnabled,
         playerSettings.vodCacheSizeMode,
         playerSettings.vodCacheSizeMb,
@@ -421,7 +422,12 @@ private fun ExoPlayerSurface(
             )
         ) {
             // upstream ends in a DefaultDataSource, which opens the data: init segment this may add.
-            if (mimeType == MimeTypes.APPLICATION_M3U8) HlsParameterSetInitDataSource.Factory(upstream) else upstream
+            when {
+                mimeType == MimeTypes.APPLICATION_M3U8 -> HlsParameterSetInitDataSource.Factory(upstream)
+                // Extractors read a few bytes at a time, and each read of a file is a system call.
+                isLocalFileSource && !adaptive -> DataSource.Factory { BufferedReadDataSource(upstream.createDataSource()) }
+                else -> upstream
+            }
         } else {
             VodCache.wrap(
                 context = context,

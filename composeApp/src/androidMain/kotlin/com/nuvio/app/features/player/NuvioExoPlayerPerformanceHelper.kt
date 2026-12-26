@@ -20,6 +20,7 @@ internal object NuvioExoPlayerPerformanceHelper {
     private const val LOCAL_FILE_MIN_BUFFER_MS = 5_000
     private const val LOCAL_FILE_MAX_BUFFER_MS = 15_000
     private const val LOCAL_FILE_TARGET_BUFFER_MB = 48
+    private const val LOCAL_FILE_BUFFER_FOR_PLAYBACK_MS = DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS
     private const val BACK_BUFFER_TARGET_SHARE_NUM = 1L
     private const val BACK_BUFFER_TARGET_SHARE_DEN = 2L
 
@@ -119,6 +120,7 @@ internal object NuvioExoPlayerPerformanceHelper {
     /**
      * Downloaded files are read from disk, so a long buffer only wastes memory: keep the
      * buffer small and let the byte cap win over the time thresholds.
+     * Starting and seeking wait for as little video as a stream does. Only a real stall waits longer.
      */
     private fun localFileLoadControl(): DefaultLoadControl {
         if (enabled) {
@@ -126,7 +128,7 @@ internal object NuvioExoPlayerPerformanceHelper {
                 targetBufferMb = LOCAL_FILE_TARGET_BUFFER_MB,
                 minBufferMs = LOCAL_FILE_MIN_BUFFER_MS,
                 maxBufferMs = LOCAL_FILE_MAX_BUFFER_MS,
-                bufferForPlaybackMs = BUFFER_FOR_PLAYBACK_MS,
+                bufferForPlaybackMs = LOCAL_FILE_BUFFER_FOR_PLAYBACK_MS,
                 bufferForPlaybackAfterRebufferMs = BUFFER_FOR_PLAYBACK_MS,
                 backBufferMs = 0,
             )
@@ -140,7 +142,7 @@ internal object NuvioExoPlayerPerformanceHelper {
             .setBufferDurationsMs(
                 LOCAL_FILE_MIN_BUFFER_MS,
                 LOCAL_FILE_MAX_BUFFER_MS,
-                BUFFER_FOR_PLAYBACK_MS,
+                LOCAL_FILE_BUFFER_FOR_PLAYBACK_MS,
                 BUFFER_FOR_PLAYBACK_MS,
             )
             .setPrioritizeTimeOverSizeThresholds(false)
