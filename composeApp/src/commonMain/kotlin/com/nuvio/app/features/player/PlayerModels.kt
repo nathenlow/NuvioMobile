@@ -317,7 +317,7 @@ data class PlayerPlaybackSnapshot(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
 ) {
-    /** Where Play has to seek first, because an engine at its end does not go on by itself. */
+    /** Where Play has to go first, because an engine at its end does not go on by itself. */
     val restartPositionMs: Long?
         get() = when {
             isEnded -> 0L

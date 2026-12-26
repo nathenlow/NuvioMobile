@@ -67,6 +67,7 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
         playerVC?.keepsPlaybackInBackground ?? false
     }
     func retry() { playerVC?.retryPlayback() }
+    func reload(positionMs: Int64) { playerVC?.reload(at: Double(positionMs) / 1000.0) }
     func updateNowPlayingMetadata(
         title: String,
         subtitle: String?,
@@ -290,6 +291,21 @@ private struct TrackSwitch {
     var wasPlaying: Bool
 }
 
+/// What to restore once a source that was opened again has loaded.
+private struct ReloadState {
+    enum Subtitle {
+        case off
+        case embedded(id: String)
+        case external(source: String, title: String?, language: String?)
+    }
+
+    var position: Double
+    let audioId: String?
+    let subtitle: Subtitle
+    /// The file is open and the seek to `position` is on its way.
+    var isOpen = false
+}
+
 // MARK: - MPV Player View Controller
 
 final class MPVPlayerViewController: UIViewController {
@@ -329,6 +345,8 @@ final class MPVPlayerViewController: UIViewController {
     private var pendingSubtitleUrl: String?
     private(set) var isFileLoaded = false
     private var trackSwitch: TrackSwitch?
+    private var activeLoad: PendingLoadRequest?
+    private var reloadState: ReloadState?
     private var pendingLoadRetryWorkItem: DispatchWorkItem?
     private var mpv: OpaquePointer?
     private var cachedNowPlayingMetadata: CachedNowPlayingMetadata?
@@ -723,6 +741,8 @@ final class MPVPlayerViewController: UIViewController {
         isPlayerEnded = false
         isFileLoaded = false
         trackSwitch = nil
+        activeLoad = request
+        reloadState = nil
         applyAudioLanguagePreferences(preferredAudioLanguages)
         startupSubtitles = request.subtitles
         command("loadfile", args: [request.urlString, "replace"])
@@ -790,6 +810,10 @@ final class MPVPlayerViewController: UIViewController {
         guard mpv != nil else { return }
         trackSwitch = nil
         let seconds = Double(ms) / 1000.0
+        if reloadState?.isOpen == false {
+            reloadState?.position = seconds
+            return
+        }
         command("seek", args: [String(format: "%.3f", seconds), "absolute"])
     }
 
@@ -797,22 +821,69 @@ final class MPVPlayerViewController: UIViewController {
         guard mpv != nil else { return }
         trackSwitch = nil
         let seconds = Double(ms) / 1000.0
+        if let state = reloadState, !state.isOpen {
+            reloadState?.position = max(state.position + seconds, 0)
+            return
+        }
         let seekMode = exact ? "relative+exact" : "relative"
         command("seek", args: [String(format: "%.3f", seconds), seekMode])
     }
 
     func retryPlayback() {
-        guard mpv != nil else { return }
-        if let path = getString("path") {
-            clearPlaybackError()
-            applyRequestHeaders(activeRequestHeaders)
-            let pos = getDouble("time-pos")
-            isFileLoaded = false
-            command("loadfile", args: [path, "replace"])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.command("seek", args: [String(format: "%.3f", pos), "absolute"])
+        reload(at: reloadState?.position ?? Double(positionMs) / 1000.0)
+    }
+
+    /// Opens the source again on a new connection and goes on at `position`, with the same tracks.
+    /// Seeking is not enough after the stream died: mpv then only plays what it had already loaded.
+    func reload(at position: Double) {
+        guard mpv != nil, let request = activeLoad else { return }
+        // A reload that failed has no tracks any more, so keep the ones from before it.
+        let state = reloadState.map { ReloadState(position: position, audioId: $0.audioId, subtitle: $0.subtitle) }
+            ?? ReloadState(position: position, audioId: getString("aid"), subtitle: selectedSubtitle())
+        startLoad(request)
+        reloadState = state
+    }
+
+    private func selectedSubtitle() -> ReloadState.Subtitle {
+        guard let id = getString("sid"), Int(id) != nil else { return .off }
+        for i in 0..<getInt("track-list/count") {
+            guard getString("track-list/\(i)/type") == "sub", getFlag("track-list/\(i)/selected"),
+                  getFlag("track-list/\(i)/external"),
+                  let source = getString("track-list/\(i)/external-filename") else { continue }
+            return .external(
+                source: source,
+                title: getString("track-list/\(i)/title"),
+                language: getString("track-list/\(i)/lang")
+            )
+        }
+        return .embedded(id: id)
+    }
+
+    private func finishReload() {
+        guard let state = reloadState, !state.isOpen else { return }
+        if activeLoad?.audioUrl == nil, let audioId = state.audioId, Int(audioId) != nil {
+            setStringProperty("aid", audioId)
+        }
+        switch state.subtitle {
+        case .off:
+            setStringProperty("sid", "no")
+        case .embedded(let id):
+            setStringProperty("sid", id)
+        case .external(let source, let title, let language):
+            let loaded = (0..<getInt("track-list/count")).first {
+                getString("track-list/\($0)/external-filename") == source
+            }
+            if let loaded {
+                setStringProperty("sid", "\(getInt("track-list/\(loaded)/id"))")
+            } else {
+                let name = title ?? (source as NSString).lastPathComponent
+                command("sub-add", args: [source, "select", name] + (language.map { [$0] } ?? []), checkForErrors: false)
             }
         }
+        if state.position > 0 {
+            command("seek", args: [String(format: "%.3f", state.position), "absolute"], checkForErrors: false)
+        }
+        reloadState?.isOpen = true
     }
 
     func configureVideoOutput(
@@ -1189,6 +1260,19 @@ final class MPVPlayerViewController: UIViewController {
         bufferedMs = Int64(max(position, cached, 0) * 1000)
         currentSpeed = Float(speed > 0 ? speed : 1.0)
 
+        // A reload counts as loading at its target until the video shows there.
+        if let state = reloadState {
+            if state.isOpen && !seeking {
+                reloadState = nil
+            } else {
+                isPlayerLoading = true
+                isPlayerPlaying = false
+                isPlayerEnded = false
+                positionMs = Int64(state.position * 1000)
+                bufferedMs = max(bufferedMs, positionMs)
+            }
+        }
+
         let shouldPublishNowPlayingState = !isPlayerLoading || isPlayerPlaying || durationMs > 0 || positionMs > 0
         if shouldPublishNowPlayingState {
             syncNowPlayingPlaybackState(isPlaying: isPlayerPlaying)
@@ -1452,6 +1536,7 @@ final class MPVPlayerViewController: UIViewController {
                             self.pendingSubtitleUrl = nil
                             self.addSubtitleUrl(url)
                         }
+                        self.finishReload()
                         self.updateState()
                         self.publishNowPlayingForPlaybackSession()
                         self.logCurrentAudioOutput()

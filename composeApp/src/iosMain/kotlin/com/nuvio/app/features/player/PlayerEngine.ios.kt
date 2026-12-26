@@ -120,6 +120,10 @@ actual fun PlatformPlayerSurface(
                 bridge.retry()
             }
 
+            override fun resumeAfterEarlyEnd(positionMs: Long) {
+                bridge.reload(positionMs)
+            }
+
             override fun updateNowPlayingMetadata(info: PlayerNowPlayingInfo) {
                 runCatching {
                     bridge.updateNowPlayingMetadata(
