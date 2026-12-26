@@ -72,8 +72,7 @@ internal object VodCache {
         }
         val cache = obtain(appContext, maxBytes) ?: return upstream
         Log.i(TAG, "active capMb=${maxBytes / (1024L * 1024L)} mode=$sizeMode")
-        val cached = cacheFactory(upstream, cache)
-        return DataSource.Factory { BufferedReadDataSource(cached.createDataSource()) }
+        return BufferedReadDataSource.Factory(cacheFactory(upstream, cache))
     }
 
     fun evictCachedSession() {

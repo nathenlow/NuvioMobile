@@ -1,6 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import com.nuvio.app.core.text.containsAnyToken
+import com.nuvio.app.core.text.joinedTokens
 import com.nuvio.app.features.player.normalizeLanguageCode
 import com.nuvio.app.features.streams.StreamItem
 
@@ -86,8 +87,7 @@ private fun String.namesLanguage(): Boolean = releaseLanguages.any { it.isNamedI
 // Fansub tags for "original audio with French or Spanish subtitles".
 private val originalWithSubtitles = listOf("vostfr", "vose", "subfrench")
 
-private val originalAudio =
-    listOf("original audio", "original.audio", "original_audio", "original-audio", "originalaudio")
+private val originalAudio = joinedTokens("original", "audio")
 
 // "dual audio" and "dual-audio" already contain the token "dual".
 private val dualAudio = listOf("dual", "dualaudio")

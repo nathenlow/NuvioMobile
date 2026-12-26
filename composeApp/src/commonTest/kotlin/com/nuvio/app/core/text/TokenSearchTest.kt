@@ -31,4 +31,12 @@ class TokenSearchTest {
             }
         }
     }
+
+    @Test
+    fun joinsTwoWordsInEveryWayReleaseNamesDo() {
+        listOf("dolby vision", "dolby.vision", "dolby_vision", "dolby-vision", "dolbyvision").forEach { text ->
+            assertTrue("show $text 2160p".containsAnyToken(joinedTokens("dolby", "vision")), text)
+        }
+        assertFalse("dolby digital vision".containsAnyToken(joinedTokens("dolby", "vision")))
+    }
 }

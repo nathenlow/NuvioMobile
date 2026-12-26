@@ -160,10 +160,9 @@ private fun ProfileCondition.matches(reader: StreamReader, preferredHeight: Int)
             // With the original language unknown, neither "is" nor "is not" matches, so an exclusion
             // built on it cannot remove every stream.
             val chosen = values.isNotEmpty() && (reader.audioLanguages.matches(values) ?: return false)
-            // Words typed in an older version of this condition still count.
-            val words = text.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
             val reported = stream.clientResolve?.stream?.raw?.parsed?.languages.orEmpty().map { it.lowercase() }
-            chosen || words.any { word ->
+            // Words typed in an older version of this condition still count.
+            chosen || words().any { word ->
                 reported.any { it == word || it.startsWith(word) } || reader.text.containsToken(word)
             }
         }
@@ -175,13 +174,14 @@ private fun ProfileCondition.matches(reader: StreamReader, preferredHeight: Int)
             val gb = stream.fileSizeBytes()?.div(BYTES_PER_GB)
             gb != null && (minGb == null || gb >= minGb) && (maxGb == null || gb <= maxGb)
         }
-        ProfileConditionType.Text -> {
-            val words = text.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-            words.any { it in reader.text }
-        }
+        ProfileConditionType.Text -> words().any { it in reader.text }
     }
     return result != negate
 }
+
+/** The words typed in [ProfileCondition.text]. */
+private fun ProfileCondition.words(): List<String> =
+    text.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
 
 private fun List<ProfileCondition>.allMatch(reader: StreamReader, preferredHeight: Int): Boolean =
     isNotEmpty() && all { it.matches(reader, preferredHeight) }

@@ -345,17 +345,12 @@ object PlayerSubtitleCueParser {
         } else {
             text
         }
-        val decoded = if ('&' in withoutTags) {
-            withoutTags
-                .replace("&nbsp;", " ")
-                .replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-        } else {
-            withoutTags
-        }
-        return decoded
+        return withoutTags
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
             .lines()
             .map { line ->
                 // A lone space would only be replaced by itself.

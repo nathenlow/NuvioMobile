@@ -15,7 +15,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import platform.Foundation.NSData
-import platform.Foundation.NSDate
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSLock
@@ -45,7 +44,6 @@ import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.Foundation.stringWithContentsOfFile
-import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.writeToFile
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionSound
@@ -60,7 +58,6 @@ import platform.darwin.dispatch_get_main_queue
 private const val SESSION_IDENTIFIER = "com.nuvio.app.downloads"
 private const val REQUEST_TIMEOUT_SECONDS = 60.0
 private const val RESOURCE_TIMEOUT_SECONDS = 7.0 * 24.0 * 60.0 * 60.0
-private const val PROGRESS_MIN_INTERVAL_SECONDS = 0.5
 
 internal class IosDownloadCallbacks(
     val onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
@@ -582,7 +579,7 @@ internal object IosBackgroundDownloads {
     /** A number that sorts after every download already waiting. */
     private fun nextQueueOrder(): Long =
         maxOf(
-            (NSDate().timeIntervalSince1970 * 1000.0).toLong(),
+            preciseNowMs(),
             (markerNames("queued").maxOfOrNull { readOutcome(it, "queued")?.trim()?.toLongOrNull() ?: 0L } ?: 0L) + 1L,
         )
 
@@ -599,7 +596,7 @@ internal object IosBackgroundDownloads {
 @OptIn(ExperimentalForeignApi::class)
 private class IosDownloadSessionDelegate : NSObject(), NSURLSessionDownloadDelegateProtocol {
     // Only the delegate queue, which is serial, touches this.
-    private val lastReportedAt = mutableMapOf<String, Double>()
+    private val progressReports = mutableMapOf<String, ProgressThrottle>()
 
     override fun URLSession(
         session: NSURLSession,
@@ -610,18 +607,12 @@ private class IosDownloadSessionDelegate : NSObject(), NSURLSessionDownloadDeleg
     ) {
         val fileName = downloadTask.taskDescription ?: return
         val handlers = IosBackgroundDownloads.callbacksFor(fileName) ?: return
-        val now = NSDate().timeIntervalSince1970
+        val nowMs = preciseNowMs()
         val total = totalBytesExpectedToWrite.takeIf { it > 0L }
         val reachedEnd = total != null && totalBytesWritten >= total
-        val previousAt = lastReportedAt[fileName]
-        // A clock that went backwards does not hold reports back.
-        if (
-            previousAt != null && !reachedEnd &&
-            now >= previousAt && now - previousAt < PROGRESS_MIN_INTERVAL_SECONDS
-        ) {
-            return
-        }
-        lastReportedAt[fileName] = now
+        val reports = progressReports.getOrPut(fileName) { ProgressThrottle(PROGRESS_REPORT_INTERVAL_MS) }
+        if (!reachedEnd && !reports.isDue(nowMs)) return
+        reports.restart(nowMs)
         handlers.onProgress(totalBytesWritten, total)
         IosBackgroundDownloads.reportProgressNotification(fileName, totalBytesWritten, total)
     }
@@ -632,7 +623,7 @@ private class IosDownloadSessionDelegate : NSObject(), NSURLSessionDownloadDeleg
         didFinishDownloadingToURL: NSURL,
     ) {
         val fileName = downloadTask.taskDescription ?: return
-        lastReportedAt.remove(fileName)
+        progressReports.remove(fileName)
         val status = (downloadTask.response as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 200
         if (status !in 200..299) {
             IosBackgroundDownloads.fail(fileName, "Request failed with HTTP $status")

@@ -58,6 +58,10 @@ internal class BufferedReadDataSource(
         delegate.close()
     }
 
+    class Factory(private val upstreamFactory: DataSource.Factory) : DataSource.Factory {
+        override fun createDataSource(): DataSource = BufferedReadDataSource(upstreamFactory.createDataSource())
+    }
+
     companion object {
         const val DEFAULT_BUFFER_BYTES = 64 * 1024
     }

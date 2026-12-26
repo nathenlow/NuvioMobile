@@ -109,6 +109,19 @@ data class DownloadsUiState(
 
     val completedItems: List<DownloadItem>
         get() = items.filter { it.status == DownloadStatus.Completed }
+
+    /**
+     * The downloads a stream list can point at: all but failed ones. Running ones come without their
+     * progress, which the lists do not show, so that a progress report changes nothing here.
+     */
+    internal val itemsForStreamMatching: List<DownloadItem>
+        get() = items.filter { it.status != DownloadStatus.Failed }.map { item ->
+            if (item.status == DownloadStatus.Downloading) {
+                item.copy(downloadedBytes = 0L, totalBytes = null, updatedAtEpochMs = 0L)
+            } else {
+                item
+            }
+        }
 }
 
 @Serializable

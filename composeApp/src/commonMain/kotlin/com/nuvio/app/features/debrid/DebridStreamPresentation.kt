@@ -2,6 +2,7 @@ package com.nuvio.app.features.debrid
 
 import com.nuvio.app.core.text.containsAnyToken
 import com.nuvio.app.core.text.containsToken
+import com.nuvio.app.core.text.joinedTokens
 import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.StreamDebridCacheState
 import com.nuvio.app.features.streams.StreamItem
@@ -166,9 +167,7 @@ object DebridStreamPresentation {
 }
 
 internal object DebridStreamMetadata {
-    private val dolbyVisionTokens = listOf(
-        "dv", "dovi", "dolbyvision", "dolby vision", "dolby.vision", "dolby_vision", "dolby-vision",
-    )
+    private val dolbyVisionTokens = listOf("dv", "dovi") + joinedTokens("dolby", "vision")
     private val hdrTokens = listOf("hdr", "hdr10", "hdr10plus", "hdr10+", "hlg")
     // Keeps IGNORE_CASE on lowercase text: it also matches letters such as "ſ" and "ı".
     private val releaseGroupRegex = Regex("-([a-z0-9][a-z0-9._]{1,24})($|\\.)", RegexOption.IGNORE_CASE)

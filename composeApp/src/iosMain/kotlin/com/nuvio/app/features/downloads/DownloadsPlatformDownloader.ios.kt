@@ -4,6 +4,7 @@ import nuvio.composeapp.generated.resources.downloads_storage_move_stopped
 import nuvio.composeapp.generated.resources.downloads_storage_move_paused
 import nuvio.composeapp.generated.resources.downloads_storage_moving
 import kotlinx.coroutines.delay
+import platform.Foundation.NSDate
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURLVolumeAvailableCapacityForImportantUsageKey
 import kotlinx.cinterop.CPointer
@@ -29,7 +30,6 @@ import nuvio.composeapp.generated.resources.downloads_error_write_partial_file_f
 import nuvio.composeapp.generated.resources.network_request_failed_http
 import org.jetbrains.compose.resources.getString
 import platform.Foundation.NSData
-import platform.Foundation.NSDate
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSHTTPURLResponse
@@ -61,7 +61,10 @@ import platform.posix.fwrite
 private const val DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 60.0
 private const val TORRENT_DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 5.0 * 60.0
 private const val DOWNLOAD_RESOURCE_TIMEOUT_SECONDS = 24.0 * 60.0 * 60.0
-private const val PROGRESS_MIN_INTERVAL_SECONDS = 0.5
+internal const val PROGRESS_REPORT_INTERVAL_MS = 500L
+
+/** [DownloadsClock] only counts whole seconds here, too coarse for [PROGRESS_REPORT_INTERVAL_MS]. */
+internal fun preciseNowMs(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
 
 private val backgroundSessionCompletionHandlers = mutableMapOf<String, () -> Unit>()
 
@@ -381,7 +384,7 @@ internal class IosDownloadDelegate(
     private var startingBytesForResponse = 0L
     private var bytesWrittenForResponse = 0L
     private var totalBytesForResponse: Long? = null
-    private var lastProgressTimestampSeconds: Double? = null
+    private val progressReports = ProgressThrottle(PROGRESS_REPORT_INTERVAL_MS)
 
     suspend fun awaitCompletion(): IosDownloadResult = completion.await()
 
@@ -510,21 +513,12 @@ internal class IosDownloadDelegate(
         totalBytes: Long?,
     ) {
         val normalizedDownloadedBytes = downloadedBytes.coerceAtLeast(0L)
-        val now = NSDate().timeIntervalSince1970
-        val previous = lastProgressTimestampSeconds
+        val nowMs = preciseNowMs()
         val reachedEnd = totalBytes != null && normalizedDownloadedBytes >= totalBytes
 
-        // A clock that went backwards does not hold reports back.
-        if (
-            previous != null &&
-            !reachedEnd &&
-            now >= previous &&
-            now - previous < PROGRESS_MIN_INTERVAL_SECONDS
-        ) {
-            return
-        }
+        if (!reachedEnd && !progressReports.isDue(nowMs)) return
 
-        lastProgressTimestampSeconds = now
+        progressReports.restart(nowMs)
         onProgress(normalizedDownloadedBytes, totalBytes)
     }
 }

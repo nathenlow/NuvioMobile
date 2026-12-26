@@ -19,4 +19,8 @@ internal fun String.containsToken(token: String): Boolean {
 /** True when any of [tokens] stands on its own in this text. See [containsToken]. */
 internal fun String.containsAnyToken(tokens: List<String>): Boolean = tokens.any { containsToken(it) }
 
+/** The ways release names join two words: "dolby vision", "dolby.vision", "dolby_vision", "dolby-vision", "dolbyvision". */
+internal fun joinedTokens(first: String, second: String): List<String> =
+    listOf(" ", ".", "_", "-", "").map { separator -> first + separator + second }
+
 private fun Char.isTokenChar(): Boolean = this in 'a'..'z' || this in '0'..'9'

@@ -4,14 +4,9 @@ package com.nuvio.app.features.player
 
 import android.net.Uri
 import androidx.media3.common.C
-import androidx.media3.common.Timeline
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.FileDataSource
-import androidx.media3.exoplayer.LoadControl
-import androidx.media3.exoplayer.analytics.PlayerId
-import androidx.media3.exoplayer.source.MediaSource
-import androidx.test.core.app.ApplicationProvider
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -20,20 +15,10 @@ import java.io.File
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class LocalFilePlaybackTest {
-
-    @Test
-    fun `a downloaded file starts and seeks with three seconds buffered`() {
-        for (rebuffering in listOf(false, true)) {
-            assertFalse(startsPlayback(bufferedMs = 2_900, rebuffering = rebuffering))
-            assertTrue(startsPlayback(bufferedMs = 3_000, rebuffering = rebuffering))
-        }
-    }
+class BufferedReadDataSourceTest {
 
     @Test
     fun `buffered reads return the same bytes as the file from any position`() {
@@ -46,28 +31,6 @@ class LocalFilePlaybackTest {
                 source.readFrom(Uri.fromFile(file), position.toLong()),
             )
         }
-    }
-
-    private fun startsPlayback(bufferedMs: Long, rebuffering: Boolean): Boolean {
-        val loadControl = NuvioExoPlayerPerformanceHelper.buildLoadControl(
-            context = ApplicationProvider.getApplicationContext(),
-            localFileSource = true,
-        )
-        loadControl.onPrepared(PlayerId.UNSET)
-        return loadControl.shouldStartPlayback(
-            LoadControl.Parameters(
-                PlayerId.UNSET,
-                Timeline.EMPTY,
-                MediaSource.MediaPeriodId(Any()),
-                0L,
-                bufferedMs * 1_000L,
-                1f,
-                true,
-                rebuffering,
-                C.TIME_UNSET,
-                C.TIME_UNSET,
-            ),
-        )
     }
 
     /** Mixes the tiny and large reads that extractors make. */

@@ -11,7 +11,6 @@ import com.nuvio.app.features.p2p.P2pConsentDialog
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamsUiState
-import com.nuvio.app.features.streams.itemsForStreamMatching
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 
 @Composable
@@ -187,7 +186,7 @@ internal fun PlayerScreenModalHosts(
         onDismiss = onVideoSettingsModalDismissed,
     )
 
-    val downloads by DownloadsRepository.uiState.collectMappedAsState { it.itemsForStreamMatching() }
+    val downloads by DownloadsRepository.uiState.collectMappedAsState { it.itemsForStreamMatching }
     val downloadedItem = remember(downloads, parentMetaId, activeSeasonNumber, activeEpisodeNumber) {
         downloads.firstOrNull { item ->
             item.parentMetaId.trim() == parentMetaId.trim() &&

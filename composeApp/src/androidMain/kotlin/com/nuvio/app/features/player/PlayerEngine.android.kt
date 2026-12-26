@@ -425,7 +425,7 @@ private fun ExoPlayerSurface(
             when {
                 mimeType == MimeTypes.APPLICATION_M3U8 -> HlsParameterSetInitDataSource.Factory(upstream)
                 // Extractors read a few bytes at a time, and each read of a file is a system call.
-                isLocalFileSource && !adaptive -> DataSource.Factory { BufferedReadDataSource(upstream.createDataSource()) }
+                isLocalFileSource && !adaptive -> BufferedReadDataSource.Factory(upstream)
                 else -> upstream
             }
         } else {

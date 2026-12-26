@@ -575,11 +575,11 @@ object DownloadsRepository {
                 val after = ArtworkKind.entries.count { DownloadArtwork.localUri(uri, it) != null }
                 if (after > before) saved = true
             }
-            if (saved) _uiState.update { it.copy(artworkRevision = it.artworkRevision + 1) }
+            if (saved) onArtworkSaved()
         }
     }
 
-    /** Pictures were saved outside [backfillArtwork]: screens showing them read them again. */
+    /** Makes the screens that show saved pictures read them again. */
     internal fun onArtworkSaved() {
         _uiState.update { it.copy(artworkRevision = it.artworkRevision + 1) }
     }
@@ -1147,10 +1147,10 @@ object DownloadsRepository {
         }
     }
 
-    private val progressSaves = ProgressSaveThrottle()
+    private val progressSaves = ProgressThrottle(PROGRESS_SAVE_INTERVAL_MS)
 
     private fun persist() {
-        progressSaves.onSaved(DownloadsClock.nowEpochMs())
+        progressSaves.restart(DownloadsClock.nowEpochMs())
         // A show's saved episode list goes with its last download.
         val titlesWithDownloads = _uiState.value.items.mapTo(hashSetOf()) { it.parentMetaId }
         episodeSnapshots = episodeSnapshots.filterKeys { it in titlesWithDownloads }
@@ -1419,6 +1419,7 @@ data class DownloadsVerifyResult(
 }
 
 private const val STORAGE_SAFETY_MARGIN_BYTES = 64L * 1024L * 1024L
+private const val PROGRESS_SAVE_INTERVAL_MS = 10_000L
 
 /** Progress of moving downloads to another storage. */
 data class StorageMigrationState(
