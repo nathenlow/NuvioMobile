@@ -28,15 +28,11 @@ import kotlin.test.assertTrue
 class LocalFilePlaybackTest {
 
     @Test
-    fun `a downloaded file starts and seeks with one second buffered`() {
-        assertFalse(startsPlayback(bufferedMs = 900, rebuffering = false))
-        assertTrue(startsPlayback(bufferedMs = 1_000, rebuffering = false))
-    }
-
-    @Test
-    fun `a downloaded file that stalled waits for three seconds`() {
-        assertFalse(startsPlayback(bufferedMs = 2_900, rebuffering = true))
-        assertTrue(startsPlayback(bufferedMs = 3_000, rebuffering = true))
+    fun `a downloaded file starts and seeks with three seconds buffered`() {
+        for (rebuffering in listOf(false, true)) {
+            assertFalse(startsPlayback(bufferedMs = 2_900, rebuffering = rebuffering))
+            assertTrue(startsPlayback(bufferedMs = 3_000, rebuffering = rebuffering))
+        }
     }
 
     @Test
