@@ -100,7 +100,7 @@ fun CollectionManagementScreen(
                 IconButton(onClick = { showImportDialog = true }) {
                     Icon(
                         imageVector = Icons.Rounded.ContentPaste,
-                        contentDescription = stringResource(Res.string.collections_import),
+                        contentDescription = stringResource(Res.string.collections_replace_header),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -371,8 +371,8 @@ private fun ImportDialog(
 ) {
     DialogSurface(
         onDismissRequest = onDismiss,
-        title = stringResource(Res.string.collections_import_header),
-        message = stringResource(Res.string.collections_import_paste_description),
+        title = stringResource(Res.string.collections_replace_header),
+        message = stringResource(Res.string.collections_replace_description),
     ) {
         OutlinedTextField(
             value = importText,
@@ -411,7 +411,7 @@ private fun ImportDialog(
                 onClick = onDismiss,
             )
             DialogButton(
-                text = stringResource(Res.string.action_import),
+                text = stringResource(Res.string.collections_replace),
                 onClick = onConfirm,
                 enabled = importText.isNotBlank(),
                 style = DialogButtonStyle.Primary,

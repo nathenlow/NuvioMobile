@@ -340,6 +340,9 @@
     <string name="collections_import_json_placeholder">JSON</string>
     <string name="collections_import_paste_description">Paste your collections JSON below.</string>
     <string name="collections_import">Import</string>
+    <string name="collections_replace">Replace</string>
+    <string name="collections_replace_description">Paste your collections JSON below. It replaces all the collections you have now.</string>
+    <string name="collections_replace_header">Replace Collections</string>
     <string name="collections_new">New Collection</string>
     <string name="collections_pinned">Pinned</string>
     <string name="collections_tab_all">All</string>
