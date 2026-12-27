@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.12",
+          "buildVersion": "199",
+          "date": "2026-12-27T03:29:13Z",
+          "localizedDescription": "## Highlights\n\nThis release fixes the problems found in a full review of 1.0.11.\n\n**Downloads**\n\n- Queued downloads can always be paused, and carry on after Android restarts the app.\n- Videos moved from a USB drive to the device stay in the list.\n- \"Verify downloads\" leaves other profiles' files alone.\n- iOS: a link that isn't a valid address no longer crashes the app.\n\n**Player**\n\n- More reliable resume points, source switching and track selection.\n- iOS: a paused video stays paused, and external subtitles load without freezing the screen.\n- The \"Match the Audio\" switch that did nothing is gone. Your choice carries over to the one that works.\n\n**Trakt, Simkl, MDBList and Nuvio Sync**\n\n- Changes made offline, or that didn't get through, are kept and sent again.\n- Nothing from a previous account ends up in the current one.\n\n**Everything else**\n\n- Lists offer Retry after an error, instead of ending early.\n- Links that add an addon ask you first.\n- Importing collections adds to yours instead of replacing them.\n- Plugin results show up as soon as they are ready.\n- Plex servers are found again after their address changes.\n- Addon keys stay out of logs and crash reports.\n- Signing out removes everything that belongs to the account.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.11...v1.0.12\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.12/nuvio-1.0.12-full-release.ipa",
+          "size": 95096394,
+          "sha256": "7570a02f68101380c9b5285485d1c5df54d9b74b90ccaff6cc0f01322744cc69",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.11",
           "buildVersion": "198",
           "date": "2026-12-26T12:34:48Z",
