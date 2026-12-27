@@ -144,6 +144,7 @@ object CollectionRepository {
         return mergedCollectionsJson().toString()
     }
 
+    /** Replaces all collections with the ones in [jsonString]. */
     fun importFromJson(jsonString: String): Result<List<Collection>> {
         return runCatching {
             val validation = validateJson(jsonString)
@@ -152,7 +153,8 @@ object CollectionRepository {
             }
             ensureLoaded()
             val imported = json.decodeFromString<List<Collection>>(jsonString).deduplicatedById()
-            combineWith(imported, json.parseToJsonElement(jsonString), keepOwn = false)
+            rawCollectionsJson = json.parseToJsonElement(jsonString)
+            _collections.value = CollectionMobileSettingsRepository.applyToCollections(imported)
             persist()
             imported
         }
@@ -229,29 +231,18 @@ object CollectionRepository {
         persist(sync = false)
     }
 
-    /** Adds the account's collections to the ones made on this device. */
+    /** Adds the account's collections to the ones made on this device, which win where both have one. */
     internal fun mergeFromRemote(collections: List<Collection>, rawJson: JsonElement) {
         ensureLoaded()
-        combineWith(normalizeCollections(collections, source = "remote sync"), rawJson, keepOwn = true)
-        persist(sync = false)
-    }
-
-    /** Puts [others] with the own collections. Of one that is in both, [keepOwn] says which stays. */
-    private fun combineWith(others: List<Collection>, othersJson: JsonElement, keepOwn: Boolean) {
         val own = _collections.value
         val ownIds = own.mapTo(hashSetOf()) { it.id }
-        val othersById = others.associateBy { it.id }
-        val combined = own.map { collection -> othersById[collection.id]?.takeUnless { keepOwn } ?: collection } +
-            others.filterNot { it.id in ownIds }
-        val replacedIds = if (keepOwn) emptySet() else othersById.keys
-        fun JsonElement.byId(): List<Pair<String?, JsonElement>> = (this as? JsonArray).orEmpty().map { element ->
-            ((element as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull to element
+        val added = normalizeCollections(collections, source = "remote sync").filterNot { it.id in ownIds }
+        val addedJson = (rawJson as? JsonArray).orEmpty().filterNot { element ->
+            ((element as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull in ownIds
         }
-        rawCollectionsJson = JsonArray(
-            rawCollectionsJson.byId().filterNot { (id, _) -> id in replacedIds }.map { it.second } +
-                othersJson.byId().filter { (id, _) -> !keepOwn || id !in ownIds }.map { it.second },
-        )
-        _collections.value = CollectionMobileSettingsRepository.applyToCollections(combined)
+        rawCollectionsJson = JsonArray((rawCollectionsJson as? JsonArray).orEmpty() + addedJson)
+        _collections.value = CollectionMobileSettingsRepository.applyToCollections(own + added)
+        persist(sync = false)
     }
 
     internal fun onMobileSettingsChanged() {
