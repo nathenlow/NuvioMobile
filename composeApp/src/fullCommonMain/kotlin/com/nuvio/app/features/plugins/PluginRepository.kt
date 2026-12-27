@@ -1,19 +1,22 @@
 package com.nuvio.app.features.plugins
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.features.addons.httpGetText
+import com.nuvio.app.features.addons.shouldPushAddonsToServer
+import com.nuvio.app.features.plugins.runtime.PluginRuntime
 import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfilePreload
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tmdb.TmdbService
-import com.nuvio.app.features.plugins.runtime.PluginRuntime
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +41,7 @@ import nuvio.composeapp.generated.resources.plugins_error_enter_valid_url
 import nuvio.composeapp.generated.resources.plugins_error_provider_not_found
 import nuvio.composeapp.generated.resources.plugins_repository_already_installed
 import nuvio.composeapp.generated.resources.plugins_repository_install_failed
+import nuvio.composeapp.generated.resources.plugins_repository_partly_refreshed
 import nuvio.composeapp.generated.resources.plugins_repository_refresh_failed
 import org.jetbrains.compose.resources.getString
 
@@ -88,6 +92,11 @@ actual object PluginRepository {
     private val persistenceRevision = atomic(0L)
     private val persistenceLock = SynchronizedObject()
     private val persistedRevisionByProfile = mutableMapOf<Int, Long>()
+    private val localChanges = atomic(0L)
+    private val pushJobsByProfile = mutableMapOf<Int, Job>()
+
+    /** Lists whose upload failed, sent again before the next download so that it can't undo them. */
+    private val unsentRepositories = mutableMapOf<Int, List<PluginPushItem>>()
 
     actual fun initialize() {
         val effectiveProfileId = resolveEffectiveProfileId(ProfileRepository.activeProfileId)
@@ -126,6 +135,8 @@ actual object PluginRepository {
     actual fun clearLocalState() {
         cancelActiveRefreshes()
         persistenceGeneration.incrementAndGet()
+        pushJobsByProfile.clear()
+        unsentRepositories.clear()
         currentProfileId = 1
         initialized = false
         preloadedState = null
@@ -135,17 +146,28 @@ actual object PluginRepository {
     actual suspend fun pullFromServer(profileId: Int) {
         val effectiveProfileId = resolveEffectiveProfileId(profileId)
         ensureStateLoadedForProfile(effectiveProfileId)
-        runCatching {
+        try {
+            pushJobsByProfile[effectiveProfileId]?.join()
+            unsentRepositories[effectiveProfileId]?.let { uploadRepositories(effectiveProfileId, it) }
+            val urlsBefore = _uiState.value.repositories.map { it.manifestUrl }.toSet()
+            val changesBefore = localChanges.value
             val rows = SupabaseProvider.client.postgrest
                 .from("plugins")
                 .select {
-                    filter { eq("profile_id", currentProfileId) }
+                    filter { eq("profile_id", effectiveProfileId) }
                     order("sort_order", Order.ASCENDING)
                 }
                 .decodeList<PluginRow>()
+            // The answer belongs to the profile it was asked for.
+            if (currentProfileId != effectiveProfileId) return
 
-            val urls = dedupeManifestUrls(rows.map { it.url })
             val existingState = _uiState.value
+            val urlsNow = existingState.repositories.map { it.manifestUrl }
+            val changedHere = localChanges.value != changesBefore
+            val addedHere = if (changedHere) urlsNow - urlsBefore else emptyList()
+            val removedHere = if (changedHere) urlsBefore - urlsNow.toSet() else emptySet()
+            val urls = dedupeManifestUrls(rows.map { it.url }).filterNot { it in removedHere }
+                .plus(addedHere).distinct()
             val existingReposByUrl = existingState.repositories.associateBy { it.manifestUrl }
             val nowEpochMs = currentEpochMillis()
             val nextRepos = urls.map { url ->
@@ -185,8 +207,12 @@ actual object PluginRepository {
             }
 
             initialized = true
-        }.onFailure { error ->
+            if (changedHere) pushToServer()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
             log.e(error) { "pullFromServer failed" }
+            throw error
         }
     }
 
@@ -433,17 +459,18 @@ actual object PluginRepository {
             val manifest = PluginManifestParser.parse(payload)
             val baseUrl = manifestUrl.substringBefore("?").removeSuffix("/manifest.json")
 
-            val scrapers = manifest.scrapers
-                .filter { scraper -> scraper.isSupportedOnCurrentPlatform() }
+            val offered = manifest.scrapers.filter { scraper -> scraper.isSupportedOnCurrentPlatform() }
+            var failed = 0
+            val scrapers = offered
                 .mapNotNull { info ->
                     val codeUrl = if (info.filename.startsWith("http://") || info.filename.startsWith("https://")) {
                         info.filename
                     } else {
                         "$baseUrl/${info.filename.trimStart('/')}"
                     }
-                    runCatching {
+                    val scraperId = "${manifestUrl.lowercase()}:${info.id}"
+                    try {
                         val code = httpGetText(codeUrl)
-                        val scraperId = "${manifestUrl.lowercase()}:${info.id}"
                         val cached = PluginStorage.saveScraperCode(
                             profileId = storageProfileId,
                             scraperId = scraperId,
@@ -476,7 +503,14 @@ actual object PluginRepository {
                             formats = info.formats ?: info.supportedFormats,
                             code = code,
                         )
-                    }.getOrNull()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        // The provider stays as it was, with the user's choice for it, until its script loads again.
+                        log.w { "Unable to download plugin scraper ${info.id}: ${error::class.simpleName}" }
+                        failed++
+                        previousScrapers[scraperId]
+                    }
                 }
 
             val repo = PluginRepositoryItem(
@@ -484,10 +518,10 @@ actual object PluginRepository {
                 name = manifest.name,
                 description = manifest.description,
                 version = manifest.version,
-                scraperCount = scrapers.size,
+                scraperCount = offered.size,
                 lastUpdated = currentEpochMillis(),
                 isRefreshing = false,
-                errorMessage = null,
+                errorMessage = if (failed == 0) null else getString(Res.string.plugins_repository_partly_refreshed),
             )
             repo to scrapers
         }
@@ -527,26 +561,36 @@ actual object PluginRepository {
         // Read before the launch: a profile switch could pair one profile's list with another's id.
         val profileId = currentProfileId
         val repositories = _uiState.value.repositories
-        scope.launch {
-            runCatching {
-                val repos = repositories.mapIndexed { index, repo ->
-                    PluginPushItem(
-                        url = repo.manifestUrl,
-                        name = repo.name,
-                        enabled = true,
-                        sortOrder = index,
-                    )
-                }
-
-                val params = buildJsonObject {
-                    put("p_profile_id", profileId)
-                    put("p_plugins", json.encodeToJsonElement(repos))
-                }
-                SupabaseProvider.client.postgrest.rpc("sync_push_plugins", params)
-            }.onFailure { error ->
+        localChanges.incrementAndGet()
+        val repos = repositories.mapIndexed { index, repo ->
+            PluginPushItem(
+                url = repo.manifestUrl,
+                name = repo.name,
+                enabled = true,
+                sortOrder = index,
+            )
+        }
+        val previous = pushJobsByProfile[profileId]
+        pushJobsByProfile[profileId] = scope.launch {
+            previous?.join()
+            try {
+                uploadRepositories(profileId, repos)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
                 log.e(error) { "pushToServer failed" }
+                if (shouldPushAddonsToServer(AuthRepository.state.value)) unsentRepositories[profileId] = repos
             }
         }
+    }
+
+    private suspend fun uploadRepositories(profileId: Int, repos: List<PluginPushItem>) {
+        val params = buildJsonObject {
+            put("p_profile_id", profileId)
+            put("p_plugins", json.encodeToJsonElement(repos))
+        }
+        SupabaseProvider.client.postgrest.rpc("sync_push_plugins", params)
+        unsentRepositories.remove(profileId)
     }
 
     private fun persist() {

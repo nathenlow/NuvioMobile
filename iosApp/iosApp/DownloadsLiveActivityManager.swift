@@ -11,6 +11,7 @@ final class DownloadsLiveActivityManager {
     static let shared = DownloadsLiveActivityManager()
 
     private var observer: NSObjectProtocol?
+    private var lastUpdate: Task<Void, Never>?
 
     private init() {}
 
@@ -33,9 +34,12 @@ final class DownloadsLiveActivityManager {
 #if canImport(ActivityKit) && os(iOS) && !targetEnvironment(macCatalyst)
         guard #available(iOS 16.1, *) else { return }
 
-        let payload = loadPayload()
-        Task {
-            await apply(payload)
+        // One at a time, each with what is saved by then: two at once could each start an activity,
+        // and the older one could be shown last.
+        let previous = lastUpdate
+        lastUpdate = Task {
+            await previous?.value
+            await apply(loadPayload())
         }
 #endif
     }
@@ -51,14 +55,12 @@ final class DownloadsLiveActivityManager {
 #if canImport(ActivityKit) && os(iOS) && !targetEnvironment(macCatalyst)
     @available(iOS 16.1, *)
     private func apply(_ payload: DownloadsLiveStatusPayload?) async {
-        let existing = Activity<DownloadsLiveActivityAttributes>.activities.first
-
-        guard let payload else {
-            if let existing {
-                await existing.end(dismissalPolicy: .immediate)
-            }
-            return
+        let activities = Activity<DownloadsLiveActivityAttributes>.activities
+        let existing = payload == nil ? nil : activities.first
+        for activity in activities where activity.id != existing?.id {
+            await activity.end(dismissalPolicy: .immediate)
         }
+        guard let payload else { return }
 
         let state = DownloadsLiveActivityAttributes.ContentState(
             status: payload.status,
@@ -180,6 +182,15 @@ final class DownloadsKeepAlive {
         ) { [weak self] _ in
             self?.update()
         }
+    }
+
+    /// Closing the player ends the audio session the silent loop plays in, so start it again.
+    func playerDidEndAudioSession() {
+        guard wanted else { return }
+        player?.stop()
+        player = nil
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        play()
     }
 
     private func update() {

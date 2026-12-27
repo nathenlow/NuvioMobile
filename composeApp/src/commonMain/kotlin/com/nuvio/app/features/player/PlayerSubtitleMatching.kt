@@ -14,6 +14,12 @@ internal object SubtitleLanguageMatching {
     internal val CASTILIAN_TAGS = listOf(
         "es-es", "es_es", "castilian", "castellano", "spain", "españa", "espana", "iberian",
     )
+    internal val TRADITIONAL_CHINESE_TAGS = listOf(
+        "zh-tw", "zh_tw", "zh-hant", "zh_hant", "zh-hk", "zh_hk", "zht", "cht", "traditional", "taiwan", "hong kong", "繁",
+    )
+    internal val SIMPLIFIED_CHINESE_TAGS = listOf(
+        "zh-cn", "zh_cn", "zh-hans", "zh_hans", "zh-sg", "zhs", "chs", "simplified", "mainland", "简",
+    )
     internal val INDONESIAN_TAGS = listOf(
         "indonesia", "indonesian", "bahasa indonesia",
     )
@@ -215,6 +221,8 @@ internal object SubtitleLanguageMatching {
         "zu" to "zulu",
     )
 
+    private val UNTAGGED_LANGUAGES = setOf("und", "unknown", "unk", "mul", "mis", "zxx", "none", "forced")
+
     private val WHITESPACE_REGEX = Regex("\\s+")
 
     fun normalizeLanguageCode(lang: String): String {
@@ -253,9 +261,8 @@ internal object SubtitleLanguageMatching {
                     "latam",
                     "es 419",
                     "es419",
-                    "la",
                     "(419)",
-                )
+                ) || languageCodeAppearsInHaystack(tokenized, "la")
             ) {
                 "es-419"
             } else {
@@ -270,7 +277,11 @@ internal object SubtitleLanguageMatching {
             return "ms"
         }
 
-        return LANGUAGE_OVERRIDES[code] ?: normalizedCode
+        LANGUAGE_OVERRIDES[code]?.let { return it }
+        if ('-' !in normalizedCode) return normalizedCode
+        val primary = normalizedCode.substringBefore('-')
+        val primaryCode = LANGUAGE_OVERRIDES[primary]?.takeUnless { '-' in it } ?: primary
+        return canonicalRegionalLanguageCode("$primaryCode-${normalizedCode.substringAfter('-')}")
     }
 
     fun matchesLanguageCode(language: String?, target: String): Boolean {
@@ -371,14 +382,26 @@ internal object SubtitleLanguageMatching {
         target: String,
     ): Boolean {
         if (matchesLanguageCode(language, target)) return true
+        // The label decides only for a track that doesn't say its own language, or that says the
+        // same language without the wanted region: "English [HI]" is not Hindi.
+        if (!isUntagged(language)) {
+            val trackLanguage = detectTrackLanguageVariant(language, name, trackId)
+            val sameLanguage = trackLanguage.substringBefore('-') ==
+                normalizeLanguageCode(target).substringBefore('-') ||
+                languageCodeToName(trackLanguage) == languageCodeToName(target)
+            if (!sameLanguage) return false
+        }
         val normalizedTarget = normalizeLanguageCode(target)
         val targetName = languageCodeToName(target)
         val haystack = listOfNotNull(name, language, trackId)
             .joinToString(" ")
             .lowercase()
         return languageCodeAppearsInHaystack(haystack, normalizedTarget) ||
-            (targetName.isNotBlank() && haystack.contains(targetName))
+            languageCodeAppearsInHaystack(haystack, targetName)
     }
+
+    private fun isUntagged(language: String?): Boolean =
+        language.isNullOrBlank() || language.trim().lowercase() in UNTAGGED_LANGUAGES
 
     fun subtitleHasAnyTag(name: String?, language: String?, trackId: String?, tags: List<String>): Boolean {
         val haystack = listOfNotNull(name, language, trackId)

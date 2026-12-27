@@ -32,7 +32,8 @@ internal fun routeProfileSelection(
     onProfileSelected: (NuvioProfile) -> Unit,
 ) {
     when {
-        isEditMode -> onEditProfile(profile)
+        // Editing can rename or delete the profile, so it asks for the PIN as well.
+        isEditMode -> if (profile.pinEnabled) onPinRequired(profile) else onEditProfile(profile)
         profile.profileIndex == activeProfileIndex -> onActiveProfileSelected(profile)
         profile.pinEnabled -> onPinRequired(profile)
         else -> onProfileSelected(profile)

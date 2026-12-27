@@ -314,14 +314,14 @@ fun ProfileEditScreen(
                                     profileBackgroundUrl = selectedBackgroundUrl,
                                     usesPrimaryAddons = usesPrimaryAddons,
                                 )
-                                ProfileCreationResult.Created
                             }
                         } finally {
                             isSaving = false
                         }
                         when (result) {
                             ProfileCreationResult.Created -> onSaved()
-                            ProfileCreationResult.Failed -> createError = Res.string.profile_create_failed
+                            ProfileCreationResult.Failed -> createError =
+                                if (isNew) Res.string.profile_create_failed else Res.string.profile_update_failed
                             ProfileCreationResult.LimitReached -> createError = Res.string.profile_create_limit_reached
                             ProfileCreationResult.SignInRequired -> createError = Res.string.profile_create_sign_in_required
                         }
@@ -366,9 +366,10 @@ fun ProfileEditScreen(
         dismissText = stringResource(Res.string.action_cancel),
         onConfirm = {
             showDeleteConfirm = false
+            createError = null
             scope.launch {
-                currentProfile?.let { ProfileRepository.deleteProfile(it.profileIndex) }
-                onBack()
+                val deleted = currentProfile?.let { ProfileRepository.deleteProfile(it.profileIndex) } ?: true
+                if (deleted) onBack() else createError = Res.string.profile_delete_failed
             }
         },
         onDismiss = { showDeleteConfirm = false },

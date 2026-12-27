@@ -133,7 +133,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         lockedOverlayVisible = false
         credentialRefreshJob?.cancel()
         credentialRefreshJob = null
-        credentialRefreshAttemptedSourceUrl = null
+        // A refreshed link that fails too is not refreshed again.
+        if (credentialRefreshAttemptedSourceUrl != activeSourceUrl) credentialRefreshAttemptedSourceUrl = null
         initialLoadCompleted = false
         lastProgressPersistEpochMs = 0L
         previousIsPlaying = false
@@ -180,6 +181,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         activeTorrentFileIdx,
         activeTorrentFilename,
         activeTorrentTrackers,
+        p2pStartRequest,
         p2pSettingsUiState.p2pEnabled,
     ) {
         val infoHash = activeTorrentInfoHash
@@ -727,8 +729,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             // Bounded so a slow provider never stalls the player.
             val intervals = withTimeoutOrNull(SKIP_INTERVAL_RESOLVE_TIMEOUT_MS) {
                 val imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
-                    ?: (metaUiState.meta ?: playerMeta)
-                        ?.takeIf { it.id == parentMetaId }
+                    ?: playingMeta
                         ?.imdbId
                         ?.takeIf { it.startsWith("tt") }
                 when {
@@ -962,8 +963,7 @@ private suspend fun PlayerScreenRuntime.resolveCreditsMarkerIntervals(
     val episode = activeEpisodeNumber
     if (season == null || episode == null || vid == null) return emptyList()
     val imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
-        ?: (metaUiState.meta ?: playerMeta)
-            ?.takeIf { it.id == parentMetaId }
+        ?: playingMeta
             ?.imdbId
             ?.takeIf { it.startsWith("tt") }
     return when {
@@ -1047,7 +1047,7 @@ internal fun PlayerScreenRuntime.removeFailedStreamFromCache() {
  * - a link reopened from the reuse-last-link cache, which may have expired since it was saved;
  * - a link with expiring credentials in its URL, which may already be stale when picked from
  *   warmed-up results or may expire during playback.
- * Each failed URL is refreshed at most once.
+ * Each failed URL is refreshed at most once, and a refreshed one again only after it has played.
  */
 internal fun PlayerScreenRuntime.tryRefreshExpiredLinkAfterError(message: String?): Boolean {
     if (ServerStreams.isServerSourceId(activeProviderAddonId)) return retryServerSourceAfterError(message)
@@ -1140,6 +1140,7 @@ internal fun PlayerScreenRuntime.tryRefreshExpiredLinkAfterError(message: String
                 return@launch
             }
 
+            credentialRefreshAttemptedSourceUrl = refreshedUrl
             playReplacementSource(stream, refreshedUrl, currentVideoId)
         } finally {
             PlayerStreamsRepository.stopSourcesLoading()
@@ -1153,7 +1154,7 @@ private fun PlayerScreenRuntime.retryServerSourceAfterError(message: String?): B
     val failedUrl = activeSourceUrl
     if (credentialRefreshAttemptedSourceUrl == failedUrl) return false
     credentialRefreshAttemptedSourceUrl = failedUrl
-    val savedPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
+    keepPositionForNextSource()
     errorMessage = null
     credentialRefreshJob = scope.launch {
         val playback = ServerPlayback.fallback(failedUrl)
@@ -1165,8 +1166,6 @@ private fun PlayerScreenRuntime.retryServerSourceAfterError(message: String?): B
         externalSubtitles = playback.subtitles
         activeSourceUrl = playback.url
         activeSourceHeaders = playback.headers
-        activeInitialPositionMs = savedPositionMs
-        activeInitialProgressFraction = null
     }
     return true
 }

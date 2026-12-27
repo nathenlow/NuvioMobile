@@ -7,8 +7,11 @@ import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.requiredExtraNames
 import com.nuvio.app.features.addons.requiredGenreDefault
 import com.nuvio.app.features.addons.requiresExtra
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.nuvio.app.features.profiles.ProfileRepository
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -19,6 +22,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.collections_import_error_collection_blank_id
@@ -32,8 +38,6 @@ import nuvio.composeapp.generated.resources.collections_import_error_invalid_jso
 import nuvio.composeapp.generated.resources.collections_import_error_source_blank_fields
 import nuvio.composeapp.generated.resources.collections_import_error_trakt_list_id
 import org.jetbrains.compose.resources.getString
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 
 object CollectionRepository {
     private val log = Logger.withTag("CollectionRepository")
@@ -44,8 +48,10 @@ object CollectionRepository {
 
     private val _collections = MutableStateFlow<List<Collection>>(emptyList())
     val collections: StateFlow<List<Collection>> = _collections.asStateFlow()
-    private val _localChangeEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    internal val localChangeEvents: SharedFlow<Unit> = _localChangeEvents.asSharedFlow()
+    private val _localChangeEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
+
+    /** The profile whose collections the user changed. */
+    internal val localChangeEvents: SharedFlow<Int> = _localChangeEvents.asSharedFlow()
     private var rawCollectionsJson: JsonElement = JsonArray(emptyList())
 
     private var hasLoaded = false
@@ -144,9 +150,9 @@ object CollectionRepository {
             if (!validation.valid) {
                 throw IllegalArgumentException(validation.error.orEmpty())
             }
-            rawCollectionsJson = json.parseToJsonElement(jsonString)
+            ensureLoaded()
             val imported = json.decodeFromString<List<Collection>>(jsonString).deduplicatedById()
-            _collections.value = CollectionMobileSettingsRepository.applyToCollections(imported)
+            combineWith(imported, json.parseToJsonElement(jsonString), keepOwn = false)
             persist()
             imported
         }
@@ -163,6 +169,12 @@ object CollectionRepository {
             val collections = json.decodeFromString<List<Collection>>(jsonString)
             validateImportModel(collections)?.let { error ->
                 return ValidationResult(valid = false, error = error.localizedMessage())
+            }
+            if (collections.isEmpty()) {
+                return ValidationResult(
+                    valid = false,
+                    error = runBlocking { getString(Res.string.collections_import_error_empty_json) },
+                )
             }
             ValidationResult(
                 valid = true,
@@ -217,6 +229,31 @@ object CollectionRepository {
         persist(sync = false)
     }
 
+    /** Adds the account's collections to the ones made on this device. */
+    internal fun mergeFromRemote(collections: List<Collection>, rawJson: JsonElement) {
+        ensureLoaded()
+        combineWith(normalizeCollections(collections, source = "remote sync"), rawJson, keepOwn = true)
+        persist(sync = false)
+    }
+
+    /** Puts [others] with the own collections. Of one that is in both, [keepOwn] says which stays. */
+    private fun combineWith(others: List<Collection>, othersJson: JsonElement, keepOwn: Boolean) {
+        val own = _collections.value
+        val ownIds = own.mapTo(hashSetOf()) { it.id }
+        val othersById = others.associateBy { it.id }
+        val combined = own.map { collection -> othersById[collection.id]?.takeUnless { keepOwn } ?: collection } +
+            others.filterNot { it.id in ownIds }
+        val replacedIds = if (keepOwn) emptySet() else othersById.keys
+        fun JsonElement.byId(): List<Pair<String?, JsonElement>> = (this as? JsonArray).orEmpty().map { element ->
+            ((element as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull to element
+        }
+        rawCollectionsJson = JsonArray(
+            rawCollectionsJson.byId().filterNot { (id, _) -> id in replacedIds }.map { it.second } +
+                othersJson.byId().filter { (id, _) -> !keepOwn || id !in ownIds }.map { it.second },
+        )
+        _collections.value = CollectionMobileSettingsRepository.applyToCollections(combined)
+    }
+
     internal fun onMobileSettingsChanged() {
         if (!hasLoaded) return
         _collections.value = CollectionMobileSettingsRepository.applyToCollections(
@@ -226,6 +263,7 @@ object CollectionRepository {
 
     private fun normalizeCollections(collections: List<Collection>, source: String): List<Collection> {
         val normalized = collections.deduplicatedById()
+            .map { collection -> collection.copy(folders = collection.folders.distinctBy { it.id }) }
         if (normalized.size != collections.size) {
             log.w {
                 "Dropped ${collections.size - normalized.size} duplicate collection IDs from $source"
@@ -242,7 +280,9 @@ object CollectionRepository {
         runCatching {
             CollectionStorage.savePayload(mergedCollectionsJson().toString())
             if (sync) {
-                _localChangeEvents.tryEmit(Unit)
+                val profileId = ProfileRepository.activeProfileId
+                CollectionSyncService.noteLocalChange(profileId)
+                _localChangeEvents.tryEmit(profileId)
             }
         }.onFailure { e ->
             log.e(e) { "Failed to persist collections" }

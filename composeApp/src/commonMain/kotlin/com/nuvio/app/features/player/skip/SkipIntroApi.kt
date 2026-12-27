@@ -5,6 +5,17 @@ import com.nuvio.app.features.addons.httpPostJsonWithHeaders
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
 
+/** Counts lookups that failed, so an answer they left incomplete is not kept. */
+internal object SkipLookupFailures {
+    var count = 0
+        private set
+
+    /** Not found is an answer, not a failure. */
+    fun record(error: Exception) {
+        if (error.message?.contains("404") != true) count++
+    }
+}
+
 internal object SkipIntroApi {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -22,7 +33,8 @@ internal object SkipIntroApi {
             json.decodeFromString<IntroDbSegmentsResponse>(text)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            SkipLookupFailures.record(error)
             null
         }
     }
@@ -38,7 +50,8 @@ internal object SkipIntroApi {
         return try {
             val text = httpGetText(url)
             json.decodeFromString<IntroDbSegmentsResponse>(text)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            SkipLookupFailures.record(error)
             null
         }
     }
@@ -110,7 +123,8 @@ internal object SkipIntroApi {
         return try {
             val text = httpGetText(url)
             json.decodeFromString<AniSkipResponse>(text)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            SkipLookupFailures.record(error)
             null
         }
     }
@@ -131,7 +145,8 @@ internal object SkipIntroApi {
         return try {
             val text = httpPostJsonWithHeaders(ANIMESKIP_BASE + "graphql", body, headers)
             json.decodeFromString<AnimeSkipGraphqlResponse>(text)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            SkipLookupFailures.record(error)
             null
         }
     }

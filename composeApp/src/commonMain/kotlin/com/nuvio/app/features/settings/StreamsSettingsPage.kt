@@ -726,7 +726,7 @@ private fun badgePreviewSections(import: StreamBadgeImport): List<BadgePreviewSe
             usedGroupIds += group.id
             val fallbackTitle = stringResource(Res.string.settings_fusion_badge_group_title, index + 1)
             sections += BadgePreviewSection(
-                id = group.id.ifBlank { "group-$index" },
+                id = "$index:${group.id}",
                 title = group.name.ifBlank { fallbackTitle },
                 filters = groupFilters,
             )

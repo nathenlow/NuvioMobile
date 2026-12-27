@@ -8,10 +8,15 @@ import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -60,7 +65,7 @@ internal actual suspend fun <T> autoSyncHttpGet(
             object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (continuation.isActive) {
-                        continuation.resumeWith(Result.failure(cancellationIfCanceled(call, e)))
+                        continuation.resumeWith(Result.failure(e))
                     }
                 }
 
@@ -75,9 +80,16 @@ internal actual suspend fun <T> autoSyncHttpGet(
         )
     }
 
-    // Cancelling the caller while the body is read cancels the call, which aborts the read.
-    val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
-        if (cause != null) call.cancel()
+    val job = currentCoroutineContext().job
+    // Cancelling the caller while the body is read cancels the call, which aborts the read. The
+    // caller can't complete before that read ends, so a child of it watches for the cancellation.
+    val bodyRead = AtomicBoolean(false)
+    val cancelWatcher = CoroutineScope(job + Dispatchers.Default).launch(start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            if (!bodyRead.get()) call.cancel()
+        }
     }
     return try {
         response.use { current ->
@@ -98,18 +110,15 @@ internal actual suspend fun <T> autoSyncHttpGet(
             withContext(Dispatchers.IO) { block(wrapped) }
         }
     } catch (error: IOException) {
-        throw cancellationIfCanceled(call, error)
+        // A cancelled call is a cancellation only when the caller was cancelled: OkHttp also cancels
+        // the call when it takes too long, and that is an ordinary failure.
+        job.ensureActive()
+        throw error
     } finally {
-        cancelHandle.dispose()
+        bodyRead.set(true)
+        cancelWatcher.cancel()
     }
 }
-
-private fun cancellationIfCanceled(call: Call, error: Throwable): Throwable =
-    if (call.isCanceled() && error !is CancellationException) {
-        CancellationException("Cancelled AutoSync HTTP request").also { it.initCause(error) }
-    } else {
-        error
-    }
 
 internal actual fun autoSyncIsCharsetSupported(charsetName: String): Boolean =
     try {

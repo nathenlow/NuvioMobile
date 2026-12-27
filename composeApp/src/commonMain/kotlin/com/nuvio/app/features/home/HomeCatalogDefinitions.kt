@@ -106,8 +106,11 @@ private class CatalogDescriptorSignature {
     fun addAddon(addon: ManagedAddon) {
         add(addon.userSetName)
         add(addon.enabled)
-        add(addon.isRefreshing)
-        add(addon.errorMessage)
+        // Only while there is no manifest do these change what Home shows.
+        if (addon.manifest == null) {
+            add(addon.isRefreshing)
+            add(addon.errorMessage)
+        }
         add(addon.manifestUrl)
     }
 

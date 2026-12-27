@@ -1,9 +1,14 @@
 package com.nuvio.app.features.downloads
 
 import android.app.job.JobInfo
+import android.content.Context
 import org.robolectric.RuntimeEnvironment
 import java.io.File
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Rule
@@ -16,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -169,5 +175,93 @@ class AndroidDownloadLifecycleTest {
 
         assertEquals(DownloadStatus.Completed, scheduler.store.get(transfer.item.fileName)?.item?.status)
         assertEquals(10L, scheduler.store.get(transfer.item.fileName)?.item?.downloadedBytes)
+    }
+
+    /** One download finished and its job, [AndroidDownloadTransfer.jobId], went on with a waiting one. */
+    private fun schedulerWithCarriedDownload(): Triple<AndroidDownloadScheduler, AndroidDownloadTransfer, AndroidDownloadTransfer> {
+        val context = RuntimeEnvironment.getApplication()
+        DownloadsStorage.initialize(context)
+        DownloadsStorage.saveMaxConcurrentDownloads(1)
+        val scheduler = AndroidDownloadScheduler(context)
+        val first = scheduler.enqueue(downloadItem().copy(id = "first", fileName = "first.mkv"))
+        scheduler.enqueue(downloadItem().copy(id = "second", fileName = "second.mkv"))
+        scheduler.store.update("first.mkv", first.generation) {
+            it.copy(item = it.item.copy(status = DownloadStatus.Completed))
+        }
+        return Triple(scheduler, first, assertNotNull(scheduler.claimNext(first.jobId)))
+    }
+
+    @Test
+    fun aJobStartedAgainGoesOnWithTheDownloadItCarried() {
+        val (scheduler, first, second) = schedulerWithCarriedDownload()
+
+        assertEquals("second.mkv", second.item.fileName)
+        assertEquals(second, scheduler.transferOfJob(first.jobId, "first.mkv", first.generation))
+        assertEquals(DownloadStatus.Downloading, scheduler.restore(second.item).status)
+    }
+
+    @Test
+    fun pausingACarriedDownloadStopsTheJobCarryingIt() {
+        val (scheduler, first, _) = schedulerWithCarriedDownload()
+        assertNotNull(scheduler.jobScheduler.getPendingJob(first.jobId))
+
+        scheduler.pause("second.mkv")
+
+        assertNull(scheduler.jobScheduler.getPendingJob(first.jobId))
+        assertNull(scheduler.transferOfJob(first.jobId, "first.mkv", first.generation))
+        assertEquals(DownloadStatus.Paused, scheduler.store.get("second.mkv")?.item?.status)
+    }
+
+    @Test
+    fun deletingAFinishedDownloadLeavesItsJobToTheOneItCarries() {
+        val (scheduler, first, second) = schedulerWithCarriedDownload()
+
+        scheduler.remove("first.mkv")
+
+        assertNotNull(scheduler.jobScheduler.getPendingJob(first.jobId))
+        assertEquals(second, scheduler.transferOfJob(first.jobId, "first.mkv", first.generation))
+        val third = scheduler.enqueue(downloadItem().copy(id = "third", fileName = "third.mkv"))
+        assertNotEquals(first.jobId, third.jobId)
+    }
+
+    @Test
+    fun aFinishedDownloadKeepsWhatTheListKnowsAboutIt() {
+        val scheduler = AndroidDownloadScheduler(RuntimeEnvironment.getApplication())
+        val transfer = scheduler.store.begin(downloadItem().copy(fileName = "moved.mkv", driveId = "drive:1234-ABCD"))
+        scheduler.store.update("moved.mkv", transfer.generation) {
+            it.copy(item = it.item.copy(status = DownloadStatus.Completed, localFileUri = "content://drive/moved.mkv"))
+        }
+        val listed = transfer.item.copy(
+            status = DownloadStatus.Completed,
+            driveId = null,
+            localFileUri = "file:///device/moved.mkv",
+        )
+
+        assertEquals(listed, scheduler.restore(listed))
+    }
+
+    @Test
+    fun verifyingLeavesTheDownloadsOfOtherProfilesAlone(): Unit = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        DownloadsPlatformDownloader.initialize(context)
+        val scheduler = DownloadsPlatformDownloader.scheduler(context)
+        val folder = scheduler.directory.apply { mkdirs() }
+        val unfinished = downloadItem().copy(id = "theirs", fileName = "theirs.mkv", status = DownloadStatus.Paused)
+        val finished = downloadItem().copy(id = "done", fileName = "done.mkv", status = DownloadStatus.Completed)
+        context.getSharedPreferences("nuvio_downloads", Context.MODE_PRIVATE).edit()
+            .putString("downloads_payload_2", """{"items":${Json.encodeToString(listOf(unfinished, finished))}}""")
+            .commit()
+        File(folder, "theirs.mkv.part").writeText("partial")
+        File(folder, "leftover.mkv.part").writeText("partial")
+        val video = File(folder, "done.mkv").apply { writeText("video") }
+        DownloadSubtitleStorage(video.toURI().toString()).write("record.json", Json.encodeToString(finished))
+        DownloadsRepository.onProfileChanged()
+
+        val result = DownloadsRepository.verifyAgainstDisk()
+
+        assertEquals(1, result.cleanedLeftovers)
+        assertEquals(0, result.restoredRecords)
+        withTimeout(5_000) { while (File(folder, "leftover.mkv.part").exists()) delay(20) }
+        assertTrue(File(folder, "theirs.mkv.part").exists())
     }
 }

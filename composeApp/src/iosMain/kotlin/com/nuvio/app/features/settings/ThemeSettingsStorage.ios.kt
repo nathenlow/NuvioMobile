@@ -1,13 +1,14 @@
 package com.nuvio.app.features.settings
 
+import com.nuvio.app.core.storage.ProfileScopedKey
 import com.nuvio.app.core.sync.decodeSyncBoolean
 import com.nuvio.app.core.sync.decodeSyncString
 import com.nuvio.app.core.sync.encodeSyncBoolean
 import com.nuvio.app.core.sync.encodeSyncString
-import com.nuvio.app.core.storage.ProfileScopedKey
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import platform.Foundation.NSBundle
 import platform.Foundation.NSUserDefaults
 
 actual object ThemeSettingsStorage {
@@ -16,6 +17,7 @@ actual object ThemeSettingsStorage {
     private const val amoledEnabledKey = "amoled_enabled"
     private const val liquidGlassNativeTabBarEnabledKey = "liquid_glass_native_tab_bar_enabled"
     private const val selectedAppLanguageKey = "selected_app_language"
+    private const val languageInSystemKey = "app_language_in_system"
     private const val navBarStyleKey = "nav_bar_style"
     private const val navBarGlowEnabledKey = "nav_bar_glow_enabled"
     private val profileScopedSyncKeys = listOf(
@@ -86,7 +88,27 @@ actual object ThemeSettingsStorage {
         )
     }
 
+    /** iOS keeps an app's own language in its AppleLanguages, also when it is changed in the Settings app. */
     actual fun loadSelectedAppLanguage(): String? {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val picked = loadPickedAppLanguage()
+        val own = NSBundle.mainBundle.bundleIdentifier
+            ?.let { defaults.persistentDomainForName(it) }
+            ?.get("AppleLanguages") as? List<*>
+        val language = AppLanguage.fromSystemTag(own?.firstOrNull() as? String).code
+        val handedOver = defaults.boolForKey(languageInSystemKey)
+        if (!handedOver) {
+            defaults.setBool(true, forKey = languageInSystemKey)
+            if (own == null && picked != null) {
+                applySelectedAppLanguage(picked)
+                return picked
+            }
+        }
+        if (picked != language) saveSelectedAppLanguage(language)
+        return language
+    }
+
+    private fun loadPickedAppLanguage(): String? {
         val value = NSUserDefaults.standardUserDefaults.stringForKey(selectedAppLanguageKey)
         if (value != null) return value
         val legacy = NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(selectedAppLanguageKey))
@@ -142,6 +164,5 @@ actual object ThemeSettingsStorage {
         payload.decodeSyncBoolean(amoledEnabledKey)?.let(::saveAmoledEnabled)
         payload.decodeSyncBoolean(liquidGlassNativeTabBarEnabledKey)?.let(::saveLiquidGlassNativeTabBarEnabled)
         payload.decodeSyncString(navBarStyleKey)?.let(::saveNavBarStyle)
-        applySelectedAppLanguage(loadSelectedAppLanguage() ?: AppLanguage.DEVICE.code)
     }
 }

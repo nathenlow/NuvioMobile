@@ -19,7 +19,7 @@ internal class PremiumizeCloudLibraryProviderApi : CloudLibraryProviderApi {
                 providerId = provider.id,
                 providerName = provider.displayName,
             )
-        }
+        }.onFailure { if (it is CancellationException) throw it }
 
     override suspend fun resolvePlayback(
         apiKey: String,

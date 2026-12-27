@@ -50,6 +50,7 @@ fun TrailerPlayerPopup(
     trailerType: String,
     contentTitle: String,
     playbackSource: TrailerPlaybackSource?,
+    requestToken: Int,
     isLoading: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
@@ -75,7 +76,7 @@ fun TrailerPlayerPopup(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
-    val playbackState = remember(playbackSource) { TrailerPlaybackState() }
+    val playbackState = remember(playbackSource, requestToken) { TrailerPlaybackState() }
     var fullscreen by remember { mutableStateOf(false) }
     val toggleFullscreen = {
         playbackState.changePresentation()

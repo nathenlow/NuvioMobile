@@ -51,26 +51,42 @@ object PlayerStreamsRepository {
     private val log = Logger.withTag("PlayerStreamsRepo")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    // source panel
-    private val _sourceState = MutableStateFlow(StreamsUiState())
-    val sourceState: StateFlow<StreamsUiState> = _sourceState.asStateFlow()
-    private var sourceJob: Job? = null
-    private var sourceRequestKey: String? = null
-    private var sourceBadges: DeferredStreamBadges? = null
+    /** One search and its results. */
+    private class StreamSearch {
+        val state = MutableStateFlow(StreamsUiState())
+        var job: Job? = null
+        var requestKey: String? = null
+        var badges: DeferredStreamBadges? = null
 
-    // episode streams panel
-    private val _episodeStreamsState = MutableStateFlow(StreamsUiState())
-    val episodeStreamsState: StateFlow<StreamsUiState> = _episodeStreamsState.asStateFlow()
-    private var episodeStreamsJob: Job? = null
-    private var episodeStreamsRequestKey: String? = null
-    private var episodeStreamsBadges: DeferredStreamBadges? = null
+        fun clear() {
+            job?.cancel()
+            job = null
+            badges?.cancel()
+            badges = null
+            requestKey = null
+            state.value = StreamsUiState()
+        }
+    }
+
+    private val sources = StreamSearch()
+    private val episodeStreams = StreamSearch()
+    private val nextEpisodeStreams = StreamSearch()
+
+    /** The sources panel. */
+    val sourceState: StateFlow<StreamsUiState> = sources.state.asStateFlow()
+
+    /** The streams of the episode chosen in the episodes panel. */
+    val episodeStreamsState: StateFlow<StreamsUiState> = episodeStreams.state.asStateFlow()
+
+    /** Preloading and auto-play of the next episode, apart from what the user has open. */
+    val nextEpisodeStreamsState: StateFlow<StreamsUiState> = nextEpisodeStreams.state.asStateFlow()
 
     init {
         // A release that just failed for good, or played, is relabelled and moved in both panels.
         scope.launch {
             UsenetPlayback.outcomeChanges.drop(1).collect {
-                for (state in listOf(_sourceState, _episodeStreamsState)) {
-                    state.update { current ->
+                for (search in listOf(sources, episodeStreams, nextEpisodeStreams)) {
+                    search.state.update { current ->
                         val groups = UsenetPlayback.arrangeOutcomes(current.groups)
                         if (groups === current.groups) current else current.copy(groups = groups)
                     }
@@ -95,13 +111,7 @@ object PlayerStreamsRepository {
             episode = episode,
             forceRefresh = forceRefresh,
             parentMetaId = parentMetaId,
-            stateFlow = _sourceState,
-            requestKeyHolder = { sourceRequestKey },
-            setRequestKey = { sourceRequestKey = it },
-            jobHolder = { sourceJob },
-            setJob = { sourceJob = it },
-            badgesHolder = { sourceBadges },
-            setBadges = { sourceBadges = it },
+            search = sources,
         )
     }
 
@@ -120,92 +130,95 @@ object PlayerStreamsRepository {
             episode = episode,
             forceRefresh = forceRefresh,
             parentMetaId = parentMetaId,
-            stateFlow = _episodeStreamsState,
-            requestKeyHolder = { episodeStreamsRequestKey },
-            setRequestKey = { episodeStreamsRequestKey = it },
-            jobHolder = { episodeStreamsJob },
-            setJob = { episodeStreamsJob = it },
-            badgesHolder = { episodeStreamsBadges },
-            setBadges = { episodeStreamsBadges = it },
+            search = episodeStreams,
+        )
+    }
+
+    fun loadNextEpisodeStreams(
+        type: String,
+        videoId: String,
+        season: Int? = null,
+        episode: Int? = null,
+        forceRefresh: Boolean = false,
+        parentMetaId: String? = null,
+    ) {
+        fetchStreams(
+            type = type,
+            videoId = videoId,
+            season = season,
+            episode = episode,
+            forceRefresh = forceRefresh,
+            parentMetaId = parentMetaId,
+            search = nextEpisodeStreams,
         )
     }
 
     fun stopSourcesLoading() {
         PluginRepository.setLocalPluginSearchPaused(true)
         cancelSourceJob()
-        sourceBadges?.pause()
+        sources.badges?.pause()
     }
 
     fun pauseSearchForPlayback() {
         PluginRepository.setLocalPluginSearchPaused(true)
         cancelSourceJob()
-        cancelEpisodeStreamsJob()
+        cancelEpisodeSearch(episodeStreams)
+        cancelEpisodeSearch(nextEpisodeStreams)
         // Badges don't compete with playback; opening a panel again carries on with them.
-        sourceBadges?.pause()
-        episodeStreamsBadges?.pause()
+        sources.badges?.pause()
     }
 
     private fun cancelSourceJob() {
-        val job = sourceJob ?: return
+        val job = sources.job ?: return
         job.cancel()
-        sourceJob = null
-        sourceRequestKey = null
-        _sourceState.update { current ->
-            current.copy(
-                isAnyLoading = false,
-                groups = current.groups.map { group ->
-                    if (group.isLoading) group.copy(isLoading = false) else group
-                },
-            )
-        }
+        sources.job = null
+        sources.requestKey = null
+        sources.state.update { it.withoutLoading() }
     }
 
-    private fun cancelEpisodeStreamsJob() {
-        val job = episodeStreamsJob ?: return
+    private fun cancelEpisodeSearch(search: StreamSearch) {
+        search.badges?.pause()
+        val job = search.job ?: return
         job.cancel()
-        episodeStreamsJob = null
+        search.job = null
         // Keep requestKey and loaded results intact so that a preloaded next
         // episode cache hit is not discarded when the current episode starts
         // playback (pauseSearchForPlayback). Only clear if still loading.
-        val current = _episodeStreamsState.value
-        if (current.isAnyLoading) {
-            episodeStreamsRequestKey = null
-            _episodeStreamsState.update {
-                it.copy(
-                    isAnyLoading = false,
-                    groups = it.groups.map { group ->
-                        if (group.isLoading) group.copy(isLoading = false) else group
-                    },
-                )
-            }
+        if (search.state.value.isAnyLoading) {
+            search.requestKey = null
+            search.state.update { it.withoutLoading() }
         }
     }
 
+    private fun StreamsUiState.withoutLoading(): StreamsUiState = copy(
+        isAnyLoading = false,
+        groups = groups.map { group -> if (group.isLoading) group.copy(isLoading = false) else group },
+    )
+
     fun selectSourceFilter(addonId: String?) {
-        _sourceState.update { it.copy(selectedFilter = addonId) }
+        sources.state.update { it.copy(selectedFilter = addonId) }
     }
 
     fun selectEpisodeStreamsFilter(addonId: String?) {
-        _episodeStreamsState.update { it.copy(selectedFilter = addonId) }
+        episodeStreams.state.update { it.copy(selectedFilter = addonId) }
     }
 
     fun clearEpisodeStreams() {
-        PluginRepository.setLocalPluginSearchPaused(true)
-        episodeStreamsJob?.cancel()
-        episodeStreamsBadges?.cancel()
-        episodeStreamsBadges = null
-        episodeStreamsRequestKey = null
-        _episodeStreamsState.value = StreamsUiState()
+        episodeStreams.clear()
+        // Auto-play may still be searching for the next episode.
+        if (!nextEpisodeStreams.state.value.isAnyLoading) PluginRepository.setLocalPluginSearchPaused(true)
+    }
+
+    fun clearNextEpisodeStreams() {
+        nextEpisodeStreams.clear()
+        if (!episodeStreams.state.value.isAnyLoading) PluginRepository.setLocalPluginSearchPaused(true)
     }
 
     fun clearAll() {
+        sources.clear()
+        episodeStreams.clear()
+        nextEpisodeStreams.clear()
         PluginRepository.setLocalPluginSearchPaused(true)
-        sourceJob?.cancel()
-        sourceBadges?.cancel()
-        sourceBadges = null
-        sourceRequestKey = null
-        _sourceState.value = StreamsUiState()
-        clearEpisodeStreams()
     }
 
     private fun fetchStreams(
@@ -215,14 +228,9 @@ object PlayerStreamsRepository {
         episode: Int?,
         forceRefresh: Boolean,
         parentMetaId: String?,
-        stateFlow: MutableStateFlow<StreamsUiState>,
-        requestKeyHolder: () -> String?,
-        setRequestKey: (String?) -> Unit,
-        jobHolder: () -> Job?,
-        setJob: (Job) -> Unit,
-        badgesHolder: () -> DeferredStreamBadges?,
-        setBadges: (DeferredStreamBadges?) -> Unit,
+        search: StreamSearch,
     ) {
+        val stateFlow = search.state
         val pluginUiState = if (AppFeaturePolicy.pluginsEnabled) {
             PluginRepository.initialize()
             PluginRepository.uiState.value
@@ -232,20 +240,20 @@ object PlayerStreamsRepository {
         val requestKey = "$type::$videoId::$season::$episode::pluginsGrouped=${pluginUiState.groupStreamsByRepository}"
         PluginRepository.setLocalPluginSearchPaused(false)
         val current = stateFlow.value
-        val cachedKey = requestKeyHolder()
+        val cachedKey = search.requestKey
         if (
             !forceRefresh &&
             cachedKey == requestKey &&
             (current.groups.isNotEmpty() || current.emptyStateReason != null || current.isAnyLoading)
         ) {
-            badgesHolder()?.resume()
+            search.badges?.resume()
             return
         }
 
-        setRequestKey(requestKey)
-        jobHolder()?.cancel()
-        badgesHolder()?.cancel()
-        setBadges(null)
+        search.requestKey = requestKey
+        search.job?.cancel()
+        search.badges?.cancel()
+        search.badges = null
         stateFlow.value = StreamsUiState()
 
         val streamBadgeRules = StreamBadgeSettingsRepository.snapshot()
@@ -363,7 +371,7 @@ object PlayerStreamsRepository {
                 if (groups === current.groups) current else current.copy(groups = groups)
             }
         }
-        setBadges(badges)
+        search.badges = badges
 
         val job = scope.launch {
             val installedAddonIds = streamAddons.map { it.addonId }.toSet()
@@ -483,7 +491,7 @@ object PlayerStreamsRepository {
                 }
             }
         }
-        setJob(job)
+        search.job = job
     }
 }
 private data class PlayerInstalledStreamAddonTarget(

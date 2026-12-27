@@ -1066,7 +1066,7 @@ internal fun StreamDestination(
                         stream = pending.stream,
                         resolvedResumePositionMs = pending.resumePositionMs,
                         resolvedResumeProgressFraction = pending.resumeProgressFraction,
-                        replaceStreamRoute = pending.isAutoPlay,
+                        replaceStreamRoute = pending.isAutoPlay || opensFromPreselected,
                     )
                 },
                 onDismiss = {
@@ -1075,6 +1075,7 @@ internal fun StreamDestination(
                         StreamsRepository.consumeAutoPlay()
                     }
                     pendingP2pStreamOpen = null
+                    if (opensFromPreselected) onBack()
                 },
             )
         }

@@ -2,10 +2,11 @@ package com.nuvio.app
 
 import android.content.Intent
 import android.content.res.Configuration
-import com.nuvio.app.features.audiosync.AudioSyncFallback
-import com.nuvio.app.features.autosync.AutoSyncPreferencesAndroid
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import com.nuvio.app.core.sync.SyncMarkerStorage
+import com.nuvio.app.features.audiosync.AudioSyncFallback
+import com.nuvio.app.features.autosync.AutoSyncPreferencesAndroid
 
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
@@ -105,6 +106,7 @@ open class MainActivity : AppCompatActivity() {
         window.setBackgroundDrawableResource(R.color.nuvio_background)
         pipRemoteActionReceiver = PipRemoteActionReceiver.register(this)
         SyncClientIdentityStorage.initialize(applicationContext)
+        SyncMarkerStorage.initialize(applicationContext)
         AddonHttpClientProvider.initialize(applicationContext)
         AddonStorage.initialize(applicationContext)
         AuthStorage.initialize(applicationContext)
@@ -165,7 +167,9 @@ open class MainActivity : AppCompatActivity() {
         PlatformLocalAccountDataCleaner.initialize(applicationContext)
         EpisodeReleaseNotificationPlatform.initialize(applicationContext)
         EpisodeReleaseNotificationPlatform.bindActivity(this)
-        handleIncomingAppIntent(intent)
+        // Recreated for a new language, font size or theme, or reopened from Recents: the link was already followed.
+        val fromRecents = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) handleIncomingAppIntent(intent)
 
         var loadingAnimation = false
         val launchIcon = AppIconOption.fromPlatformName(intent?.component?.className?.substringAfterLast('.'))

@@ -139,6 +139,10 @@ internal fun PlayerScreenRuntime.currentLaunch(launch: PlayerLaunch): PlayerLaun
         torrentFilename = activeTorrentFilename,
         torrentTrackers = activeTorrentTrackers,
         sourceFilename = activeSourceFilename,
+        stream = activeStream,
+        subtitleExtras = activeSubtitleExtras,
+        sourceAutoSelected = activeSourceUrl == autoSelectedSourceUrl,
+        sourceFromLinkCache = activeSourceUrl == linkCacheSourceUrl,
         initialPositionMs = positionMs ?: activeInitialPositionMs,
         initialProgressFraction = activeInitialProgressFraction.takeIf { positionMs == null },
     )
@@ -246,8 +250,7 @@ internal fun PlayerScreenRuntime.snapshotTrackingScrobbleItemInputs(): TrackingS
         episodeTitle = activeEpisodeTitle,
     )
     if (!ServerItemRef.isServerId(parentMetaId)) return inputs
-    val imdbId = (metaUiState.meta ?: playerMeta)
-        ?.takeIf { it.id == parentMetaId }
+    val imdbId = playingMeta
         ?.imdbId
         ?.takeIf { it.startsWith("tt") }
     return if (imdbId != null) inputs.copy(parentMetaId = imdbId, videoId = null) else inputs.copy(title = "")
@@ -599,8 +602,7 @@ internal suspend fun PlayerScreenRuntime.resolveParentalGuideImdbId(): String? {
     val candidates = listOf(parentMetaId, activeVideoId)
     candidates.firstNotNullOfOrNull(::extractParentalGuideImdbId)?.let { return it }
     // Fallback: use imdb_id from addon meta response
-    val metaImdbId = (metaUiState.meta ?: playerMeta)
-        ?.takeIf { it.id == parentMetaId }
+    val metaImdbId = playingMeta
         ?.imdbId
         ?.takeIf { it.startsWith("tt") }
     if (metaImdbId != null) return metaImdbId
@@ -762,10 +764,7 @@ internal fun PlayerScreenRuntime.switchPlaybackEngine() {
     val target = playerController?.playbackEngine?.switchTarget ?: return
     if (target == AndroidPlaybackEngine.Libmpv && clearKeyHlsNeedsExoPlayer) return
     flushWatchProgress()
-    if (initialSeekApplied) {
-        activeInitialPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
-        activeInitialProgressFraction = null
-    }
+    keepPositionForNextSource()
     // Capture the current track selection so it can be restored on the new engine.
     rememberCurrentTrackPreferenceForEngineSwitch(target)
     playbackEngineOverride = target
@@ -810,10 +809,7 @@ internal fun PlayerScreenRuntime.maybeFailoverPlaybackEngine(
     engineFailoverTriggered = true
     engineFailoverSourceIdentity = sourceIdentity
     flushWatchProgress()
-    if (initialSeekApplied) {
-        activeInitialPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
-        activeInitialProgressFraction = null
-    }
+    keepPositionForNextSource()
     // Capture the current track selection so it can be restored on the new engine.
     rememberCurrentTrackPreferenceForEngineSwitch(target)
     playbackEngineOverride = target

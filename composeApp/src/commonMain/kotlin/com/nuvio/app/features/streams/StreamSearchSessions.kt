@@ -37,6 +37,8 @@ internal data class StreamSearchKey(
     val season: Int?,
     val episode: Int?,
     val sourceConfiguration: String,
+    /** Null for a search without built-in Usenet, such as one for a download. */
+    val usenetConfiguration: String? = null,
 )
 
 /** The addons, servers and plugin scrapers one search queries. */
@@ -62,7 +64,6 @@ internal class StreamSearchTargets(
         get() = buildList {
             streamAddons.forEach { add("addon:${it.addonId}") }
             serverSources.forEach { add("server:${it.addonId}") }
-            usenetSource?.let { add("usenet:${it.configurationKey}") }
             pluginProviderGroups.forEach { group ->
                 add("plugin:${group.addonId}:${group.scrapers.joinToString(",") { it.id }}")
             }
@@ -114,6 +115,7 @@ internal object StreamSearchSessions {
             season = targets.season,
             episode = targets.episode,
             sourceConfiguration = targets.sourceConfiguration,
+            usenetConfiguration = targets.usenetSource?.configurationKey,
         )
         val session = acquire(key, targets, forceRefresh)
         var emitted = 0
@@ -151,7 +153,10 @@ internal object StreamSearchSessions {
             if (forceRefresh) {
                 sessions.remove(key)?.cancel()
             } else {
-                sessions[key]?.let { existing ->
+                // One without Usenet can share one that also searches it.
+                (sessions[key] ?: sessions.entries.firstOrNull { (held, _) ->
+                    key.usenetConfiguration == null && held.copy(usenetConfiguration = null) == key
+                }?.value)?.let { existing ->
                     log.d { "Joining source search for ${key.type} ${key.videoId}" }
                     return@withLock existing
                 }
@@ -215,7 +220,10 @@ internal object StreamSearchSessions {
                 existing.videoId == requested.videoId &&
                 existing.season == requested.season &&
                 existing.episode == requested.episode
-            if (otherProfile || (sameEpisode && existing.sourceConfiguration != requested.sourceConfiguration)) {
+            val otherSetup = existing.sourceConfiguration != requested.sourceConfiguration ||
+                (existing.usenetConfiguration != null && requested.usenetConfiguration != null &&
+                    existing.usenetConfiguration != requested.usenetConfiguration)
+            if (otherProfile || (sameEpisode && otherSetup)) {
                 iterator.remove()
                 session.cancel()
             }
@@ -254,7 +262,7 @@ private fun CoroutineScope.launchStreamSearchTasks(
                 type = targets.type,
                 id = targets.videoId,
             )
-            log.d { "Fetching streams from: $url" }
+            log.d { "Fetching streams from ${addon.addonName}" }
             val group = runCatchingUnlessCancelled {
                 val payload = fetchAddonResponseText(url = url, forceRefresh = forceRefresh)
                 StreamParser.parse(

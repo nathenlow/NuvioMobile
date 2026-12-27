@@ -61,25 +61,28 @@ class ProfileSelectionRoutingTest {
     }
 
     @Test
-    fun `edit mode routes only to profile editing`() {
-        val profile = NuvioProfile(profileIndex = 2, pinEnabled = true)
-        var editRequests = 0
-        var pinRequests = 0
-        var selectionRequests = 0
+    fun `edit mode asks for the PIN of a locked profile first`() {
+        for (pinEnabled in listOf(false, true)) {
+            val profile = NuvioProfile(profileIndex = 2, pinEnabled = pinEnabled)
+            val requests = mutableListOf<String>()
 
-        routeProfileSelection(
-            profile = profile,
-            isEditMode = true,
-            activeProfileIndex = profile.profileIndex,
-            onEditProfile = { editRequests += 1 },
-            onActiveProfileSelected = { error("Editing should not show an active profile toast") },
-            onPinRequired = { pinRequests += 1 },
-            onProfileSelected = { selectionRequests += 1 },
-        )
+            routeProfileSelection(
+                profile = profile,
+                isEditMode = true,
+                activeProfileIndex = profile.profileIndex,
+                onEditProfile = { requests += "edit" },
+                onActiveProfileSelected = { requests += "toast" },
+                onPinRequired = { requests += "pin" },
+                onProfileSelected = { requests += "select" },
+            )
 
-        assertEquals(1, editRequests)
-        assertEquals(0, pinRequests)
-        assertEquals(0, selectionRequests)
+            assertEquals(listOf(if (pinEnabled) "pin" else "edit"), requests)
+        }
+    }
+
+    @Test
+    fun `offline PIN attempts are free at first and then wait longer each time`() {
+        assertEquals(listOf(0L, 0L, 30_000L, 60_000L, 3_600_000L), listOf(0, 4, 5, 6, 40).map(::offlinePinDelayMs))
     }
 
     @Test

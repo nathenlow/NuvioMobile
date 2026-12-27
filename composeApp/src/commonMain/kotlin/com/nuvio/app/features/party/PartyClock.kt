@@ -31,6 +31,11 @@ internal class PartyClock(
         anchorMark = timeSource.markNow()
     }
 
+    /** Lets the next sample replace the anchor, after a sleep in which the monotonic clock may have stood still. */
+    fun expectNewSamples() {
+        bestRoundTripMs = Long.MAX_VALUE
+    }
+
     fun reset() {
         anchorServerMs = null
         anchorMark = null

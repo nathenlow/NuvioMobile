@@ -37,6 +37,9 @@ object TmdbSettingsRepository {
         loadFromDisk()
     }
 
+    /** Called after the stored settings were removed, so that what is left are the defaults. */
+    fun clearLocalState() = loadFromDisk()
+
     fun snapshot(): TmdbSettings {
         ensureLoaded()
         return _uiState.value
@@ -50,6 +53,7 @@ object TmdbSettingsRepository {
         enabled = value
         publish()
         TmdbSettingsStorage.saveEnabled(value)
+        invalidateMetadata()
     }
 
     fun setApiKey(value: String) {
@@ -69,6 +73,7 @@ object TmdbSettingsRepository {
         language = normalized
         publish()
         TmdbSettingsStorage.saveLanguage(normalized)
+        invalidateMetadata()
     }
 
     fun setUseTrailers(value: Boolean) = setBoolean(
@@ -159,11 +164,12 @@ object TmdbSettingsRepository {
         update(next)
         publish()
         persist(next)
+        invalidateMetadata()
     }
 
     private fun loadFromDisk() {
         val wasLoaded = hasLoaded
-        val previousApiKey = apiKey
+        val previous = _uiState.value
         hasLoaded = true
         enabled = TmdbSettingsStorage.loadEnabled() ?: false
         apiKey = TmdbSettingsStorage.loadApiKey()?.trim().orEmpty()
@@ -181,7 +187,7 @@ object TmdbSettingsRepository {
         useMoreLikeThis = TmdbSettingsStorage.loadUseMoreLikeThis() ?: true
         useCollections = TmdbSettingsStorage.loadUseCollections() ?: true
         publish()
-        if (wasLoaded && previousApiKey != apiKey) {
+        if (wasLoaded && previous != _uiState.value) {
             invalidateMetadata()
         }
     }

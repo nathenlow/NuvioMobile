@@ -1927,6 +1927,8 @@ internal object AutomaticSubtitleSync {
     ): String {
         if (response.status !in 200..299) error("subtitle HTTP ${response.status}")
         if (response.body.isBlank()) error("empty subtitle response")
+        // The player has the whole file. A synced copy of only its first part would lose the rest.
+        if (response.body.endsWith(AutoSyncSubtitleHttp.TRUNCATION_SUFFIX)) error("subtitle file too large")
         return response.body
     }
 

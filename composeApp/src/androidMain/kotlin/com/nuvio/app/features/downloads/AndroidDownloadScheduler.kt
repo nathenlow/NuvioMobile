@@ -44,7 +44,48 @@ internal class AndroidDownloadScheduler(val context: Context) {
     init {
         // The limit is read here, also when a background job runs without the app's screens.
         DownloadsStorage.initialize(context)
+        pauseAbandoned()
+        val startedAt = System.currentTimeMillis()
+        cleanupScope.launch { deleteInterruptedMoves(startedAt) }
     }
+
+    /**
+     * Downloads left as running by a force stop have no job any more. Whichever profile they belong to,
+     * they would hold on to a place in the queue.
+     */
+    private fun pauseAbandoned() {
+        if (Build.VERSION.SDK_INT < 34) return
+        store.transfers.value.values
+            .filter { it.item.status == DownloadStatus.Downloading && !it.queued && !hasJob(it) }
+            .forEach { transfer ->
+                store.update(transfer.item.fileName, transfer.generation) {
+                    it.copy(item = it.item.copy(status = DownloadStatus.Paused, errorMessage = null), carrierJobId = null)
+                }
+            }
+    }
+
+    @RequiresApi(34)
+    private fun hasJob(transfer: AndroidDownloadTransfer): Boolean =
+        jobScheduler.getPendingJob(transfer.carrierJobId ?: transfer.jobId) != null
+
+    /** Copies between two storages that the end of the app cut short. */
+    private fun deleteInterruptedMoves(before: Long) {
+        AndroidDownloadStorage.volumes(context).forEach { volume ->
+            volume.directory.listFiles { file -> file.name.endsWith(MOVING_SUFFIX) && file.lastModified() < before }
+                .orEmpty()
+                .forEach { it.delete() }
+        }
+    }
+
+    /** What other running downloads still have to write to the storage [transfer] is saved to. */
+    private fun reservedByOthers(transfer: AndroidDownloadTransfer, directory: File): Long =
+        store.transfers.value.values
+            .filter {
+                it.item.fileName != transfer.item.fileName && it.item.status == DownloadStatus.Downloading &&
+                    !it.queued && it.item.driveId == transfer.item.driveId &&
+                    (it.item.driveId != null || AndroidDownloadStorage.directoryFor(context, it.item.fileName) == directory)
+            }
+            .sumOf { other -> other.item.totalBytes?.let { (it - other.item.downloadedBytes).coerceAtLeast(0L) } ?: 0L }
 
     private fun concurrencyLimit(): Int =
         (DownloadsStorage.loadMaxConcurrentDownloads() ?: DEFAULT_MAX_CONCURRENT_DOWNLOADS)
@@ -97,7 +138,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 val started = try {
-                    jobScheduler().schedule(buildJob(transfer)) == JobScheduler.RESULT_SUCCESS
+                    jobScheduler.schedule(buildJob(transfer)) == JobScheduler.RESULT_SUCCESS
                 } catch (error: RuntimeException) {
                     if (strict) throw error
                     false
@@ -151,13 +192,18 @@ internal class AndroidDownloadScheduler(val context: Context) {
      * on with. A job that has just finished one download may not be allowed to start another job.
      */
     @Synchronized
-    internal fun claimNext(): AndroidDownloadTransfer? {
+    internal fun claimNext(jobId: Int): AndroidDownloadTransfer? {
         if (runningCount() >= concurrencyLimit()) return null
         val next = store.transfers.value.values
             .filter { it.queued && it.item.status == DownloadStatus.Downloading }
             .minByOrNull { it.queueOrder } ?: return null
-        return store.update(next.item.fileName, next.generation) { it.copy(queued = false) }
+        return store.update(next.item.fileName, next.generation) { it.copy(queued = false, carrierJobId = jobId) }
     }
+
+    /** The unfinished download the job [jobId] was on: its own, or one it went on with. */
+    internal fun transferOfJob(jobId: Int, fileName: String, generation: String): AndroidDownloadTransfer? =
+        store.get(fileName)?.takeIf { it.generation == generation && isActive(it) }
+            ?: store.transfers.value.values.firstOrNull { it.carrierJobId == jobId && isActive(it) }
 
     /** Sets the waiting line to follow [fileNames], then starts whatever now fits. */
     @Synchronized
@@ -185,28 +231,36 @@ internal class AndroidDownloadScheduler(val context: Context) {
             })
             .build()
 
-    @RequiresApi(34)
-    private fun jobScheduler(): JobScheduler =
+    @get:RequiresApi(34)
+    internal val jobScheduler: JobScheduler by lazy {
         context.getSystemService(JobScheduler::class.java).forNamespace(JOB_NAMESPACE)
+    }
 
     fun restore(item: DownloadItem): DownloadItem {
+        // The list knows more about a finished download, such as where it was moved to since.
+        if (item.status == DownloadStatus.Completed) return item
         var transfer = store.get(item.fileName)?.takeIf { it.item.id == item.id }
             ?: return if (item.status == DownloadStatus.Downloading) {
                 item.copy(status = DownloadStatus.Paused, errorMessage = null)
             } else item
         if (transfer.item.status == DownloadStatus.Downloading && !transfer.queued && Build.VERSION.SDK_INT >= 34 &&
-            jobScheduler().getPendingJob(transfer.jobId) == null) {
+            !hasJob(transfer)) {
             pause(item.fileName)
             transfer = store.get(item.fileName) ?: transfer
         }
         return transfer.item
     }
 
-    fun pause(fileName: String) {
+    fun pause(fileName: String, withAll: Boolean = false) {
         val transfer = store.get(fileName) ?: return
         if (transfer.item.status != DownloadStatus.Downloading) return
         val paused = store.update(fileName, transfer.generation) {
-            it.copy(item = it.item.copy(status = DownloadStatus.Paused, errorMessage = null), queued = false)
+            it.copy(
+                item = it.item.copy(status = DownloadStatus.Paused, errorMessage = null),
+                queued = false,
+                carrierJobId = null,
+                pausedWithAll = withAll,
+            )
         }
         cancelScheduled(transfer)
         paused?.let { DownloadsLiveStatusPlatform.notifyTransfer(it.item) }
@@ -216,7 +270,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
     fun remove(fileName: String) {
         val transfer = store.get(fileName)
         store.remove(fileName)
-        transfer?.let(::cancelScheduled)
+        // The job of a finished download may be carrying another one by now.
+        transfer?.takeIf { it.item.status == DownloadStatus.Downloading }?.let(::cancelScheduled)
         transfer?.let { DownloadsLiveStatusPlatform.removeNotification(it.item.id) }
         pump()
         cleanupScope.launch {
@@ -235,7 +290,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
     }
 
     private fun cancelScheduled(transfer: AndroidDownloadTransfer) {
-        if (Build.VERSION.SDK_INT >= 34) jobScheduler().cancel(transfer.jobId)
+        if (Build.VERSION.SDK_INT >= 34) jobScheduler.cancel(transfer.carrierJobId ?: transfer.jobId)
         else WorkManager.getInstance(context).cancelUniqueWork(workName(transfer))
     }
 
@@ -296,17 +351,26 @@ internal class AndroidDownloadScheduler(val context: Context) {
             val alreadyWritten = target?.partialLength() ?: File(directory, "$fileName.part").length()
             val onHeaders = { total: Long?, validator: String? ->
                 updateActive(transfer) { it.copy(validator = validator, item = it.item.copy(totalBytes = total)) }
-                // Stop before filling the storage with a video that cannot fit in it.
-                if (total != null && total - alreadyWritten > room()) throw DownloadNoSpaceException()
+                // Stop before filling the storage with a video that cannot fit in it, next to the ones under way.
+                if (total != null && room() != Long.MAX_VALUE &&
+                    total - alreadyWritten > room() - reservedByOthers(transfer, directory)
+                ) {
+                    throw DownloadNoSpaceException()
+                }
                 Unit
             }
             val onTransferProgress = { bytes: Long, total: Long? ->
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastProgressAt >= 1_000L || bytes == total) {
                     lastProgressAt = now
+                    val progressed = bytes - alreadyWritten >= RETRY_RESET_BYTES
                     updateActive(transfer) {
-                        it.copy(item = it.item.copy(downloadedBytes = bytes, totalBytes = total))
+                        it.copy(
+                            retryCount = if (progressed) 0 else it.retryCount,
+                            item = it.item.copy(downloadedBytes = bytes, totalBytes = total),
+                        )
                     }?.let(onProgress)
+                    if (bytes != total && room() <= 0L) throw DownloadNoSpaceException()
                 }
             }
             val torrentSource = transfer.item.torrentSource
@@ -382,7 +446,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 waitForSpace(transfer)
                 return@withLock false
             }
-            val retry = shouldRetryAndroidDownload(error, transfer.retryCount)
+            val retry = shouldRetryAndroidDownload(error, store.get(fileName)?.retryCount ?: transfer.retryCount)
             if (retry) updateActive(transfer) { it.copy(retryCount = it.retryCount + 1) }
             else fail(transfer, error)
             retry
@@ -447,6 +511,12 @@ internal class AndroidDownloadScheduler(val context: Context) {
 
 /** Kept free so that a full storage does not break the app itself. */
 private const val FULL_MARGIN_BYTES = 64L * 1024L * 1024L
+
+/** The name a file has while it is being copied from one storage to another. */
+internal const val MOVING_SUFFIX = ".moving"
+
+/** An attempt that received this much was a working one, so its loss of connection starts the count again. */
+private const val RETRY_RESET_BYTES = 1024L * 1024L
 
 private class DownloadNoSpaceException : IOException("Not enough space")
 

@@ -74,6 +74,11 @@ internal object JsBindings {
             duration = Math.min(Math.floor(duration), 60000);
             return interval && duration < 1 ? 1 : duration;
         }
+        function __plugin_clear_timer(id) {
+            if (!__plugin_timers[id]) return;
+            delete __plugin_timers[id];
+            __plugin_cancel_sleep(id);
+        }
         function __plugin_report_timer_error(error) {
             try { console.error('[PluginRuntime] Timer callback failed:', error); } catch (e) {}
         }
@@ -83,7 +88,7 @@ internal object JsBindings {
                 var id = ++__plugin_timer_id;
                 var args = Array.prototype.slice.call(arguments, 2);
                 __plugin_timers[id] = true;
-                __plugin_sleep(__plugin_delay_value(delay, false)).then(function() {
+                __plugin_sleep(__plugin_delay_value(delay, false), id).then(function() {
                     if (!__plugin_timers[id]) return;
                     delete __plugin_timers[id];
                     try { callback.apply(globalThis, args); } catch (error) { __plugin_report_timer_error(error); }
@@ -95,7 +100,7 @@ internal object JsBindings {
             };
         }
         if (typeof globalThis.clearTimeout === 'undefined') {
-            globalThis.clearTimeout = function(id) { delete __plugin_timers[id]; };
+            globalThis.clearTimeout = __plugin_clear_timer;
         }
         if (typeof globalThis.setInterval === 'undefined') {
             globalThis.setInterval = function(callback, delay) {
@@ -105,7 +110,7 @@ internal object JsBindings {
                 var args = Array.prototype.slice.call(arguments, 2);
                 __plugin_timers[id] = true;
                 function tick() {
-                    __plugin_sleep(duration).then(function() {
+                    __plugin_sleep(duration, id).then(function() {
                         if (!__plugin_timers[id]) return;
                         try { callback.apply(globalThis, args); } catch (error) { __plugin_report_timer_error(error); }
                         if (__plugin_timers[id]) tick();
@@ -119,7 +124,7 @@ internal object JsBindings {
             };
         }
         if (typeof globalThis.clearInterval === 'undefined') {
-            globalThis.clearInterval = function(id) { delete __plugin_timers[id]; };
+            globalThis.clearInterval = __plugin_clear_timer;
         }
     """.trimIndent()
 
@@ -291,17 +296,20 @@ internal object JsBindings {
 
     private fun urlPolyfill() = """
         var __native_parse_url = typeof __parse_url !== 'undefined' ? __parse_url : function(u) { return JSON.stringify({ protocol: '', host: '', hostname: '', port: '', pathname: '/', search: '', hash: '' }); };
+        function __resolve_url(urlString, base) {
+            if (!base || /^[a-z][a-z0-9+.\-]*:/i.test(urlString)) return urlString;
+            var b = typeof base === 'string' ? base : base.href;
+            var origin = b.match(/^(https?:)\/\/[^\/?#]+/i);
+            if (urlString.slice(0, 2) === '//') return (origin ? origin[1] : 'https:') + urlString;
+            if (urlString.charAt(0) === '/') return origin ? origin[0] + urlString : urlString;
+            if (urlString.charAt(0) === '#') return b.split('#')[0] + urlString;
+            var page = b.split('#')[0].split('?')[0];
+            if (urlString === '' || urlString.charAt(0) === '?') return (urlString === '' ? b.split('#')[0] : page + urlString);
+            if (origin && page === origin[0]) return page + '/' + urlString;
+            return page.replace(/\/[^\/]*$/, '/') + urlString;
+        }
         var URL = function(urlString, base) {
-            var fullUrl = urlString;
-            if (base && !/^https?:\/\//i.test(urlString)) {
-                var b = typeof base === 'string' ? base : base.href;
-                if (urlString.charAt(0) === '/') {
-                    var m = b.match(/^(https?:\/\/[^\/]+)/);
-                    fullUrl = m ? m[1] + urlString : urlString;
-                } else {
-                    fullUrl = b.replace(/\/[^\/]*$/, '/') + urlString;
-                }
-            }
+            var fullUrl = __resolve_url(String(urlString), base);
             var parsed = __native_parse_url(fullUrl);
             var data = JSON.parse(parsed);
             this.href = fullUrl;
@@ -314,53 +322,80 @@ internal object JsBindings {
             this.hash = data.hash;
             this.origin = data.protocol + '//' + data.host;
             this.searchParams = new URLSearchParams(data.search || '');
+            var self = this;
+            this.searchParams._changed = function() {
+                var query = self.searchParams.toString();
+                self.search = query ? '?' + query : '';
+                self.href = self.href.split('#')[0].split('?')[0] + self.search + self.hash;
+            };
         };
         URL.prototype.toString = function() { return this.href; };
+        URL.prototype.toJSON = function() { return this.href; };
 
+        function __decode_query_part(value) {
+            var spaced = value.replace(/\+/g, ' ');
+            try { return decodeURIComponent(spaced); } catch (e) { return spaced; }
+        }
         var URLSearchParams = function(init) {
-            this._params = {};
-            var self = this;
-            if (init && typeof init === 'object' && !Array.isArray(init)) {
-                Object.keys(init).forEach(function(key) { self._params[key] = String(init[key]); });
-            } else if (typeof init === 'string') {
-                init.replace(/^\?/, '').split('&').forEach(function(pair) {
-                    var parts = pair.split('=');
-                    if (parts[0]) self._params[decodeURIComponent(parts[0])] = decodeURIComponent(parts[1] || '');
+            // Pairs in order: a key can appear more than once.
+            this._pairs = [];
+            var pairs = this._pairs;
+            if (typeof init === 'string') {
+                init.replace(/^\?/, '').split('&').forEach(function(part) {
+                    if (!part) return;
+                    var at = part.indexOf('=');
+                    var key = at < 0 ? part : part.slice(0, at);
+                    pairs.push([__decode_query_part(key), at < 0 ? '' : __decode_query_part(part.slice(at + 1))]);
                 });
+            } else if (init && typeof init === 'object') {
+                var list = init._pairs || (Array.isArray(init) ? init : Object.keys(init).map(function(key) { return [key, init[key]]; }));
+                list.forEach(function(pair) { pairs.push([String(pair[0]), String(pair[1])]); });
             }
         };
+        URLSearchParams.prototype._change = function(pairs) {
+            this._pairs = pairs;
+            if (this._changed) this._changed();
+        };
         URLSearchParams.prototype.toString = function() {
-            var self = this;
-            return Object.keys(this._params).map(function(key) {
-                return encodeURIComponent(key) + '=' + encodeURIComponent(self._params[key]);
+            return this._pairs.map(function(pair) {
+                return encodeURIComponent(pair[0]) + '=' + encodeURIComponent(pair[1]);
             }).join('&');
         };
-        URLSearchParams.prototype.get = function(key) { return this._params.hasOwnProperty(key) ? this._params[key] : null; };
-        URLSearchParams.prototype.set = function(key, value) { this._params[key] = String(value); };
-        URLSearchParams.prototype.append = function(key, value) { this._params[key] = String(value); };
-        URLSearchParams.prototype.has = function(key) { return this._params.hasOwnProperty(key); };
-        URLSearchParams.prototype.delete = function(key) { delete this._params[key]; };
-        URLSearchParams.prototype.keys = function() { return Object.keys(this._params); };
-        URLSearchParams.prototype.values = function() {
-            var self = this;
-            return Object.keys(this._params).map(function(k) { return self._params[k]; });
+        URLSearchParams.prototype.getAll = function(key) {
+            return this._pairs.filter(function(pair) { return pair[0] === String(key); }).map(function(pair) { return pair[1]; });
         };
-        URLSearchParams.prototype.entries = function() {
-            var self = this;
-            return Object.keys(this._params).map(function(k) { return [k, self._params[k]]; });
+        URLSearchParams.prototype.get = function(key) {
+            var values = this.getAll(key);
+            return values.length ? values[0] : null;
         };
+        URLSearchParams.prototype.has = function(key) { return this.getAll(key).length > 0; };
+        URLSearchParams.prototype.set = function(key, value) {
+            var placed = false;
+            var next = [];
+            this._pairs.forEach(function(pair) {
+                if (pair[0] !== String(key)) { next.push(pair); return; }
+                if (!placed) next.push([pair[0], String(value)]);
+                placed = true;
+            });
+            if (!placed) next.push([String(key), String(value)]);
+            this._change(next);
+        };
+        URLSearchParams.prototype.append = function(key, value) {
+            this._change(this._pairs.concat([[String(key), String(value)]]));
+        };
+        URLSearchParams.prototype.delete = function(key) {
+            this._change(this._pairs.filter(function(pair) { return pair[0] !== String(key); }));
+        };
+        URLSearchParams.prototype.keys = function() { return this._pairs.map(function(pair) { return pair[0]; }); };
+        URLSearchParams.prototype.values = function() { return this._pairs.map(function(pair) { return pair[1]; }); };
+        URLSearchParams.prototype.entries = function() { return this._pairs.map(function(pair) { return [pair[0], pair[1]]; }); };
+        URLSearchParams.prototype[Symbol.iterator] = function() { return this.entries()[Symbol.iterator](); };
         URLSearchParams.prototype.forEach = function(callback) {
             var self = this;
-            Object.keys(this._params).forEach(function(key) { callback(self._params[key], key, self); });
-        };
-        URLSearchParams.prototype.getAll = function(key) {
-            return this._params.hasOwnProperty(key) ? [this._params[key]] : [];
+            this._pairs.slice().forEach(function(pair) { callback(pair[1], pair[0], self); });
         };
         URLSearchParams.prototype.sort = function() {
-            var sorted = {};
-            var self = this;
-            Object.keys(this._params).sort().forEach(function(k) { sorted[k] = self._params[k]; });
-            this._params = sorted;
+            this._change(this._pairs.slice().sort(function(a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }));
         };
     """.trimIndent()
 

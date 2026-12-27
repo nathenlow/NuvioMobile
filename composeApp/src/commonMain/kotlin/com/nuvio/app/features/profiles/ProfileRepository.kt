@@ -6,6 +6,7 @@ import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.isAnonymous
 import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
+import com.nuvio.app.core.storage.LocalAccountDataCleaner
 import com.nuvio.app.core.sync.ProfileSettingsSync
 import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered
@@ -63,6 +64,7 @@ import kotlinx.serialization.json.put
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
+import kotlin.time.Clock
 
 @Serializable
 private data class StoredProfilePayload(
@@ -102,6 +104,19 @@ object ProfileRepository {
         ThemeSettingsRepository.onProfileChanged()
         return _state.value.profiles.isNotEmpty()
     }
+
+    /** For background work without the app's screens: only makes storage use the last active profile. */
+    fun restoreActiveProfileId() {
+        if (_state.value.isLoaded || loadedCacheForUserId != null) return
+        decodeStoredPayload()?.let { activeProfileIndex = it.activeProfileIndex }
+    }
+
+    /**
+     * The active profile among [profiles]. When the one in use is gone there is none, and the app asks
+     * who is watching instead of carrying on as someone else.
+     */
+    private fun activeProfileAmong(profiles: List<NuvioProfile>, hasEverSelected: Boolean): NuvioProfile? =
+        profiles.find { it.profileIndex == activeProfileIndex } ?: profiles.firstOrNull().takeUnless { hasEverSelected }
 
     fun ensureLoaded(userId: String) {
         if (loadedCacheForUserId == userId && _state.value.isLoaded) return
@@ -145,8 +160,7 @@ object ProfileRepository {
             _state.value = _state.value.copy(
                 profiles = profiles,
                 isLoaded = true,
-                activeProfile = profiles.find { it.profileIndex == activeProfileIndex }
-                    ?: profiles.firstOrNull(),
+                activeProfile = activeProfileAmong(profiles, _state.value.hasEverSelectedProfile),
             )
             if (_state.value.activeProfile != null) {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
@@ -268,8 +282,14 @@ object ProfileRepository {
         if (AuthRepository.state.value != authState) return@withLock ProfileCreationResult.SignInRequired
         if (existing == null) return@withLock ProfileCreationResult.Failed
         val occupiedIndexes = existing.map { it.profileIndex }.toSet()
-        val nextIndex = (1..MAX_PROFILES).firstOrNull { it !in occupiedIndexes }
+        val freeIndexes = (1..MAX_PROFILES).filter { it !in occupiedIndexes }
+        // Number 1 is the main profile, so the first one made gets it. Otherwise avoid the active number:
+        // a profile that was just deleted may still be in use on screen.
+        val nextIndex = freeIndexes.firstOrNull { it == 1 || it != activeProfileIndex } ?: freeIndexes.firstOrNull()
             ?: return@withLock ProfileCreationResult.LimitReached
+        // Whoever had this number before may have been deleted on another device. The main profile can't
+        // be deleted, and what was set up before there was any profile belongs to it.
+        if (nextIndex != 1) LocalAccountDataCleaner.wipeProfile(nextIndex)
 
         val allPayloads = existing.map { profile ->
             ProfilePushPayload(
@@ -308,14 +328,23 @@ object ProfileRepository {
         profileBackgroundId: String? = null,
         profileBackgroundUrl: String? = null,
         usesPrimaryAddons: Boolean = false,
-    ) {
-        val allPayloads = _state.value.profiles.map { profile ->
+    ): ProfileCreationResult = profileCreationMutex.withLock {
+        val authState = AuthRepository.state.value as? AuthState.Authenticated
+            ?: return@withLock ProfileCreationResult.SignInRequired
+        // All profiles are sent together, so start from what the server has now.
+        val existing = if (authState.isAnonymous) _state.value.profiles else pullProfiles()
+        if (AuthRepository.state.value != authState) return@withLock ProfileCreationResult.SignInRequired
+        if (existing == null || existing.none { it.profileIndex == profileIndex }) {
+            return@withLock ProfileCreationResult.Failed
+        }
+        val allPayloads = existing.map { profile ->
             if (profile.profileIndex == profileIndex) {
                 ProfilePushPayload(
                     profileIndex = profileIndex,
                     name = name,
                     avatarColorHex = avatarColorHex,
                     usesPrimaryAddons = usesPrimaryAddons,
+                    usesPrimaryPlugins = profile.usesPrimaryPlugins,
                     avatarId = avatarId,
                     avatarUrl = avatarUrl,
                     profileBackgroundId = profileBackgroundId,
@@ -336,37 +365,44 @@ object ProfileRepository {
             }
         }
 
-        pushProfiles(allPayloads)
+        when {
+            pushProfiles(allPayloads) -> ProfileCreationResult.Created
+            AuthRepository.state.value != authState -> ProfileCreationResult.SignInRequired
+            else -> ProfileCreationResult.Failed
+        }
     }
 
-    suspend fun deleteProfile(profileIndex: Int) {
+    /** Returns false when the profile could not be deleted. */
+    suspend fun deleteProfile(profileIndex: Int): Boolean {
         if (AuthRepository.state.value.isAnonymous) {
             val remaining = _state.value.profiles.filter { it.profileIndex != profileIndex }
-            ProfilePinCacheStorage.removePayload(profileIndex)
-            ServerRepository.removeProfile(profileIndex)
-            UsenetRepository.removeProfile(profileIndex)
+            LocalAccountDataCleaner.wipeProfile(profileIndex)
             _state.value = _state.value.copy(
                 profiles = remaining,
-                activeProfile = if (_state.value.activeProfile?.profileIndex == profileIndex) remaining.firstOrNull() else _state.value.activeProfile,
+                activeProfile = activeProfileAmong(remaining, _state.value.hasEverSelectedProfile),
             )
             if (_state.value.activeProfile != null) {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
             persist()
-            return
+            return true
         }
-        try {
+        return try {
             val params = buildJsonObject {
                 put("p_profile_id", profileIndex)
                 putSyncOriginClientId()
             }
             SupabaseProvider.client.postgrest.rpc("sync_delete_profile_data", params)
-            ServerRepository.removeProfile(profileIndex)
-            UsenetRepository.removeProfile(profileIndex)
+            LocalAccountDataCleaner.wipeProfile(profileIndex)
             pullProfiles()
+            true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
-            if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return
-            log.e(e) { "Failed to delete profile $profileIndex" }
+            if (!AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) {
+                log.e(e) { "Failed to delete profile $profileIndex" }
+            }
+            false
         }
     }
 
@@ -488,7 +524,7 @@ object ProfileRepository {
         _state.value = _state.value.copy(
             profiles = profiles,
             isLoaded = true,
-            activeProfile = profiles.find { it.profileIndex == activeProfileIndex } ?: profiles.firstOrNull(),
+            activeProfile = activeProfileAmong(profiles, _state.value.hasEverSelectedProfile),
         )
         if (_state.value.activeProfile != null) {
             activeProfileIndex = _state.value.activeProfile!!.profileIndex
@@ -511,7 +547,7 @@ object ProfileRepository {
         activeProfileIndex = stored.activeProfileIndex
         _state.value = ProfileState(
             profiles = profiles,
-            activeProfile = profiles.find { it.profileIndex == activeProfileIndex } ?: profiles.firstOrNull(),
+            activeProfile = activeProfileAmong(profiles, stored.hasEverSelectedProfile),
             isLoaded = profiles.isNotEmpty(),
             hasEverSelectedProfile = stored.hasEverSelectedProfile,
             rememberLastProfileEnabled = stored.rememberLastProfileEnabled,
@@ -564,8 +600,19 @@ object ProfileRepository {
             )
         }
 
+        val now = Clock.System.now().toEpochMilliseconds()
+        // A lock further away than the longest one means that the clock was set back.
+        val waitMs = (cached.lockedUntilEpochMs - now).coerceAtMost(offlinePinDelayMs(cached.failedAttempts))
+        if (waitMs > 0L) return PinVerifyResult(unlocked = false, retryAfterSeconds = ((waitMs + 999L) / 1_000L).toInt())
+
         val digest = hashProfilePin(profileIndex = profileIndex, salt = cached.salt, pin = pin)
-        return if (digest == cached.digest) {
+        val unlocked = digest == cached.digest
+        val attempts = if (unlocked) 0 else cached.failedAttempts + 1
+        if (attempts != cached.failedAttempts) {
+            val updated = cached.copy(failedAttempts = attempts, lockedUntilEpochMs = now + offlinePinDelayMs(attempts))
+            ProfilePinCacheStorage.savePayload(profileIndex, json.encodeToString(updated))
+        }
+        return if (unlocked) {
             PinVerifyResult(unlocked = true)
         } else {
             PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))

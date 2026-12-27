@@ -8,6 +8,7 @@ internal actual object TraktSyncStorage {
     private const val PREFERENCES_NAME = "nuvio_trakt_sync"
     private const val PAYLOAD_KEY = "trakt_sync_snapshot"
     private const val PLAYBACK_KEY = "trakt_sync_playback"
+    private const val PENDING_WRITES_KEY = "trakt_pending_writes"
     private const val MAPPINGS_PREFERENCES_NAME = "nuvio_trakt_episode_mappings"
     private const val MAPPINGS_KEY = "trakt_episode_mappings"
 
@@ -36,10 +37,18 @@ internal actual object TraktSyncStorage {
         preferences?.edit()?.putString(ProfileScopedKey.of(PLAYBACK_KEY, profileId), payload)?.apply()
     }
 
+    actual fun loadPendingWrites(profileId: Int): String? =
+        preferences?.getString(ProfileScopedKey.of(PENDING_WRITES_KEY, profileId), null)
+
+    actual fun savePendingWrites(profileId: Int, payload: String) {
+        preferences?.edit()?.putString(ProfileScopedKey.of(PENDING_WRITES_KEY, profileId), payload)?.apply()
+    }
+
     actual fun removeProfile(profileId: Int) {
         preferences?.edit()
             ?.remove(ProfileScopedKey.of(PAYLOAD_KEY, profileId))
             ?.remove(ProfileScopedKey.of(PLAYBACK_KEY, profileId))
+            ?.remove(ProfileScopedKey.of(PENDING_WRITES_KEY, profileId))
             ?.apply()
         mappingPreferences?.edit()?.remove(ProfileScopedKey.of(MAPPINGS_KEY, profileId))?.apply()
     }

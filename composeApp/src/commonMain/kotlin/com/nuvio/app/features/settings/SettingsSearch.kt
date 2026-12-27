@@ -34,12 +34,27 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.downloads.DownloadsDrive
+import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.isIos
 import com.nuvio.app.supportsPosterNavigationMotion
 import nuvio.composeapp.generated.resources.*
+import nuvio.composeapp.generated.resources.autoplay_profile_summary
+import nuvio.composeapp.generated.resources.autoplay_profile_title
+import nuvio.composeapp.generated.resources.downloads_profile_title
+import nuvio.composeapp.generated.resources.downloads_storage_title
+import nuvio.composeapp.generated.resources.settings_advanced_clear_image_cache
+import nuvio.composeapp.generated.resources.settings_advanced_clear_image_cache_subtitle
+import nuvio.composeapp.generated.resources.settings_integrations_debrid_description
+import nuvio.composeapp.generated.resources.settings_playback_parental_guide
+import nuvio.composeapp.generated.resources.settings_playback_parental_guide_description
+import nuvio.composeapp.generated.resources.settings_playback_preload_next_episode
+import nuvio.composeapp.generated.resources.settings_playback_preload_next_episode_description
+import nuvio.composeapp.generated.resources.settings_playback_subtitle_strip_sdh
+import nuvio.composeapp.generated.resources.settings_playback_subtitle_strip_sdh_description
 import org.jetbrains.compose.resources.stringResource
 
 internal sealed class SettingsSearchTarget {
@@ -457,6 +472,35 @@ internal fun settingsSearchEntries(
         section = downloadsSection,
         category = advancedCategory,
     )
+    addRow(
+        page = SettingsPage.Advanced,
+        key = "download-profile",
+        title = stringResource(Res.string.downloads_profile_title),
+        description = "",
+        pageLabel = advancedPage,
+        section = downloadsSection,
+        category = advancedCategory,
+    )
+    if (DownloadsRepository.storageVolumes().size > 1 || (DownloadsDrive.supported && !DownloadsDrive.detectsDrives)) {
+        addRow(
+            page = SettingsPage.Advanced,
+            key = "download-storage",
+            title = stringResource(Res.string.downloads_storage_title),
+            description = "",
+            pageLabel = advancedPage,
+            section = downloadsSection,
+            category = advancedCategory,
+        )
+    }
+    addRow(
+        page = SettingsPage.Advanced,
+        key = "auto-play-profile",
+        title = stringResource(Res.string.autoplay_profile_title),
+        description = stringResource(Res.string.autoplay_profile_summary),
+        pageLabel = advancedPage,
+        section = stringResource(Res.string.settings_playback_section_stream_auto_play),
+        category = advancedCategory,
+    )
     if (SentrySettingsRepository.isSupported) {
         addRow(
             page = SettingsPage.Advanced,
@@ -473,6 +517,15 @@ internal fun settingsSearchEntries(
         key = "clear-cw-cache",
         title = stringResource(Res.string.settings_advanced_clear_cw_cache),
         description = stringResource(Res.string.settings_advanced_clear_cw_cache_subtitle),
+        pageLabel = advancedPage,
+        section = stringResource(Res.string.settings_advanced_section_cache),
+        category = advancedCategory,
+    )
+    addRow(
+        page = SettingsPage.Advanced,
+        key = "clear-image-cache",
+        title = stringResource(Res.string.settings_advanced_clear_image_cache),
+        description = stringResource(Res.string.settings_advanced_clear_image_cache_subtitle),
         pageLabel = advancedPage,
         section = stringResource(Res.string.settings_advanced_section_cache),
         category = advancedCategory,
@@ -642,6 +695,7 @@ internal fun settingsSearchEntries(
                 stringResource(Res.string.settings_playback_remember_brightness_description),
             ),
             PlaybackSearchRow("hold-speed", stringResource(Res.string.settings_playback_hold_speed)),
+            PlaybackSearchRow("parental-guide", stringResource(Res.string.settings_playback_parental_guide), stringResource(Res.string.settings_playback_parental_guide_description)),
             PlaybackSearchRow("exo-chapters", stringResource(Res.string.settings_playback_exo_chapters), stringResource(Res.string.settings_playback_exo_chapters_description)),
             PlaybackSearchRow("chapter-title", stringResource(Res.string.settings_playback_chapter_title), stringResource(Res.string.settings_playback_chapter_title_description)),
         ),
@@ -660,6 +714,7 @@ internal fun settingsSearchEntries(
             PlaybackSearchRow("subtitle-shadow", stringResource(Res.string.subtitle_shadow), stringResource(Res.string.subtitle_shadow_description)),
             PlaybackSearchRow("preferred-subtitles", stringResource(Res.string.settings_playback_preferred_subtitle_language)),
             PlaybackSearchRow("secondary-subtitles", stringResource(Res.string.settings_playback_secondary_subtitle_language)),
+            PlaybackSearchRow("strip-sdh", stringResource(Res.string.settings_playback_subtitle_strip_sdh), stringResource(Res.string.settings_playback_subtitle_strip_sdh_description)),
         ),
     )
     addPlaybackRows(
@@ -744,6 +799,7 @@ internal fun settingsSearchEntries(
             PlaybackSearchRow("still-watching", stringResource(Res.string.settings_playback_still_watching), stringResource(Res.string.settings_playback_still_watching_description)),
             PlaybackSearchRow("still-watching-threshold", stringResource(Res.string.settings_playback_still_watching_threshold)),
             PlaybackSearchRow("prefer-binge", stringResource(Res.string.settings_playback_prefer_binge_group), stringResource(Res.string.settings_playback_prefer_binge_group_description)),
+            PlaybackSearchRow("preload-next", stringResource(Res.string.settings_playback_preload_next_episode), stringResource(Res.string.settings_playback_preload_next_episode_description)),
             PlaybackSearchRow("threshold-mode", stringResource(Res.string.settings_playback_threshold_mode)),
             PlaybackSearchRow("threshold-percent", stringResource(Res.string.settings_playback_threshold_percentage), stringResource(Res.string.settings_playback_threshold_percentage_description)),
             PlaybackSearchRow("threshold-minutes", stringResource(Res.string.settings_playback_minutes_before_end), stringResource(Res.string.settings_playback_minutes_before_end_description)),
@@ -919,6 +975,12 @@ internal fun settingsSearchEntries(
         key = "mdblist",
         title = mdbListPage,
         description = stringResource(Res.string.settings_integrations_mdblist_description),
+    )
+    addPage(
+        page = SettingsPage.Debrid,
+        key = "debrid",
+        title = pageTitles.getValue(SettingsPage.Debrid),
+        description = stringResource(Res.string.settings_integrations_debrid_description),
     )
     if (UsenetRepository.isSupported) {
         addPage(

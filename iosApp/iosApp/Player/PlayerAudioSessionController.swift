@@ -38,6 +38,7 @@ final class PlayerAudioSessionController: NSObject, CXCallObserverDelegate {
         } catch {
             print("[NowPlaying] Failed to deactivate audio session: \(error)")
         }
+        DownloadsKeepAlive.shared.playerDidEndAudioSession()
     }
 
     func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {

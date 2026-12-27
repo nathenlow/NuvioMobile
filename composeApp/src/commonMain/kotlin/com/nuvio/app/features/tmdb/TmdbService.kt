@@ -2,6 +2,7 @@ package com.nuvio.app.features.tmdb
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.httpGetText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
@@ -106,6 +107,8 @@ object TmdbService {
         return runCatching {
             json.decodeFromString<T>(httpGetText(url))
         }.onFailure { error ->
+            if (error is CancellationException) throw error
+            if (!error.isTmdbNotFound()) noteTmdbFailure()
             log.w { "TMDB request failed for $endpoint: ${error.message}" }
         }.getOrNull()
     }

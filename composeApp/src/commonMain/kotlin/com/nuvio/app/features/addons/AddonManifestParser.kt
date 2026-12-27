@@ -128,7 +128,7 @@ internal object AddonManifestParser {
             ?.contentOrNull
 
     private fun JsonObject.int(name: String): Int? =
-        this[name]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+        (this[name] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
 }
 
 private fun String.resolveAgainstManifest(manifestUrl: String): String =
@@ -138,15 +138,9 @@ private fun String.resolveAgainstManifest(manifestUrl: String): String =
         else -> {
             val manifestBase = manifestUrl.substringBefore("?").substringBeforeLast('/', "")
             if (startsWith('/')) {
-                val origin = manifestBase.substringBefore("/", missingDelimiterValue = manifestBase)
-                val schemeAndHost = if (origin.contains("://")) {
-                    val scheme = origin.substringBefore("://")
-                    val host = manifestBase.substringAfter("://").substringBefore("/")
-                    "$scheme://$host"
-                } else {
-                    manifestBase
-                }
-                "$schemeAndHost$this"
+                val scheme = manifestBase.substringBefore("://", "https")
+                val host = manifestBase.substringAfter("://").substringBefore("/")
+                "$scheme://$host$this"
             } else {
                 "$manifestBase/$this"
             }

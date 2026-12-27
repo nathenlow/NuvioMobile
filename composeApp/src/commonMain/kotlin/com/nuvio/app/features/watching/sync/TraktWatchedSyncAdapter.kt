@@ -60,7 +60,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         items: Collection<WatchedItem>,
     ) {
         if (items.isEmpty() || profileId != ProfileRepository.activeProfileId) return
-        TraktHistoryService.addToHistory(items.filter(WatchedItem::shouldSyncToTraktHistory))
+        TraktHistoryService.addToHistory(items.filter(WatchedItem::shouldSyncToTraktHistory), profileId)
     }
 
     override suspend fun delete(
@@ -68,7 +68,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         items: Collection<WatchedItem>,
     ) {
         if (items.isEmpty() || profileId != ProfileRepository.activeProfileId) return
-        TraktHistoryService.removeFromHistory(items.filter(WatchedItem::shouldSyncToTraktHistory))
+        TraktHistoryService.removeFromHistory(items.filter(WatchedItem::shouldSyncToTraktHistory), profileId)
     }
 }
 

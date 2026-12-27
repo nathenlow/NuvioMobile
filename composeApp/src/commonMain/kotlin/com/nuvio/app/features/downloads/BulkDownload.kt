@@ -22,6 +22,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +31,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.bulk_download_queued
+import org.jetbrains.compose.resources.getString
 
 /** Whether searching again could help: nothing usable came of the last search. */
 internal val BulkEpisodeState.needsRetry: Boolean
@@ -137,7 +142,7 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
     private fun initialEpisodes(): List<BulkEpisodeState> {
         DownloadsRepository.ensureLoaded()
         val existingKeys = DownloadsRepository.uiState.value.items.mapTo(hashSetOf()) { it.logicalContentKey }
-        return request.episodes.map { ref ->
+        return request.episodes.distinctBy { it.videoId }.map { ref ->
             val downloaded = request.downloadKeyOf(ref) in existingKeys
             BulkEpisodeState(
                 ref = ref,
@@ -283,12 +288,37 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
         }
     }
 
+    private val _queuing = MutableStateFlow(false)
+    /** True while the chosen episodes are being added to the downloads. */
+    val queuing: StateFlow<Boolean> = _queuing.asStateFlow()
+
+    /** Adds the downloads of [videoIds] and says how many there were. It carries on when the page is left. */
+    fun queue(videoIds: Collection<String>, targets: Map<String, String>) {
+        if (!_queuing.compareAndSet(expect = false, update = true)) return
+        queueScope.launch {
+            val queued = try {
+                download(videoIds, targets)
+            } finally {
+                _queuing.value = false
+            }
+            if (queued > 0) NuvioToastController.show(getString(Res.string.bulk_download_queued, queued))
+        }
+    }
+
+    /** The title's language is looked up in the page's scope, which may be gone by the time it is needed. */
+    private suspend fun knownTitle(): ProfileTitle = try {
+        titleLookup.await()
+    } catch (error: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        ProfileTitle(request.metaLanguage, request.title)
+    }
+
     /**
      * Queues a download for each of [videoIds] that has a stream picked. Returns how many were queued.
      * Debrid links are resolved first, as the stream screen does for a single download.
      */
     suspend fun download(videoIds: Collection<String>, targets: Map<String, String> = emptyMap()): Int {
-        val title = titleLookup.await()
+        val title = knownTitle()
         var queued = 0
         // Queue in episode order (specials last) so downloads start from the first episode.
         val ordered = _episodes.value
@@ -306,22 +336,22 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
                 stream = autoSelect(state.groups, title = title) ?: continue
             }
             val tried = mutableSetOf<StreamItem>()
-            var resolvedStream: StreamItem? = null
+            var outcome: StreamResolution
             // A stream the provider says is not cached is skipped and the next best one is tried, since
             // the cache status an addon reports can be wrong or still unknown.
-            repeat(MAX_NOT_CACHED_RETRIES + 1) {
-                if (resolvedStream != null) return@repeat
-                when (val outcome = resolveDownloadableStream(stream, request.seasonOf(state.ref), request.episodeOf(state.ref), toastNotCached = false)) {
-                    is StreamResolution.Playable -> resolvedStream = outcome.stream
-                    StreamResolution.NotCached -> {
-                        tried += stream
-                        stream = (if (state.manual) null else autoSelect(state.groups, skip = tried, title = title)) ?: return@repeat
-                    }
-                    StreamResolution.Failed -> return@repeat
-                }
+            while (true) {
+                outcome = resolveDownloadableStream(stream, request.seasonOf(state.ref), request.episodeOf(state.ref), toastNotCached = false)
+                if (outcome != StreamResolution.NotCached) break
+                tried += stream
+                if (state.manual || tried.size > MAX_NOT_CACHED_RETRIES) break
+                stream = autoSelect(state.groups, skip = tried, title = title) ?: break
             }
-            val playable = resolvedStream ?: run {
-                NuvioToastController.show(DirectDebridPlayableResult.NotCached.toastMessage().orEmpty())
+            val playable = (outcome as? StreamResolution.Playable)?.stream
+            if (playable == null) {
+                // Any other failure has been shown already, with its own reason.
+                if (outcome == StreamResolution.NotCached) {
+                    NuvioToastController.show(DirectDebridPlayableResult.NotCached.toastMessage().orEmpty())
+                }
                 continue
             }
             if (stream != state.selected) update(state.ref.videoId) { it.copy(selected = stream) }
@@ -364,6 +394,7 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
     private companion object {
         const val MAX_PARALLEL_SEARCHES = 3
         const val MAX_NOT_CACHED_RETRIES = 5
+        val queueScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     }
 }
 

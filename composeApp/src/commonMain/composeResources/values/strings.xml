@@ -74,8 +74,12 @@
     <string name="addons_refresh">Refresh addon</string>
     <string name="addons_section_add_addon">Add Addon</string>
     <string name="addons_section_installed">Installed Addons</string>
+    <string name="addons_link_install_title">Install this addon?</string>
+    <string name="addons_link_install_message">A link wants to add %1$s from %2$s. It will see which titles you open, and it is added to your account.</string>
     <string name="addons_reload_all_profiles">Reload addons for all profiles</string>
     <string name="addons_reload_all_profiles_busy">Reloading…</string>
+    <string name="addons_reload_all_profiles_failed">%1$d could not be reloaded</string>
+    <string name="addons_reload_all_profiles_unlisted">The other profiles could not be checked</string>
     <string name="addons_reload_all_profiles_done">Reloaded %1$d addons across all profiles</string>
     <string name="addons_section_overview">Overview</string>
     <string name="addons_summary_id_rules">%1$d id rules</string>
@@ -1799,6 +1803,8 @@
     <string name="profile_remove_pin_lock">Remove PIN Lock</string>
     <string name="profile_saving">Saving...</string>
     <string name="profile_create_failed">Couldn’t create the profile. Please try again.</string>
+    <string name="profile_update_failed">Couldn’t save the profile. Please try again.</string>
+    <string name="profile_delete_failed">Couldn’t delete the profile. Please try again.</string>
     <string name="profile_create_limit_reached">All profile slots are in use. Remove a profile before creating another.</string>
     <string name="profile_create_sign_in_required">Sign in to create a profile.</string>
     <string name="profile_security">Security</string>
@@ -2447,6 +2453,7 @@
     <string name="plugins_repository_already_installed">That plugin repository is already installed.</string>
     <string name="plugins_repository_install_failed">Unable to install plugin repository</string>
     <string name="plugins_repository_refresh_failed">Unable to refresh repository</string>
+    <string name="plugins_repository_partly_refreshed">Some providers could not be downloaded</string>
     <string name="plugins_section_add_repo">ADD REPOSITORY</string>
     <string name="plugins_section_installed_repos">INSTALLED REPOSITORIES</string>
     <string name="plugins_section_overview">OVERVIEW</string>
@@ -2754,4 +2761,9 @@
     <string name="downloads_condition_language_original">Original</string>
     <string name="downloads_condition_language_unstated">Not stated</string>
     <string name="downloads_condition_language_note">Read from the stream's name and description. Original is the language the title was made in, from TMDB. Not stated means the stream names no audio language.</string>
+    <string name="settings_debrid_formatter_replace_message">This replaces the name and description layouts you have now.</string>
+    <string name="settings_homescreen_reset_message">This puts back the default order, names and switches of your home rows.</string>
+    <string name="settings_meta_reset_message">This puts back the default order and switches of the details page.</string>
+    <string name="settings_tracking_simkl_plan_unknown">Simkl could not be reached to check your plan. Try again.</string>
+    <string name="catalog_more_failed">More titles could not be loaded.</string>
 </resources>

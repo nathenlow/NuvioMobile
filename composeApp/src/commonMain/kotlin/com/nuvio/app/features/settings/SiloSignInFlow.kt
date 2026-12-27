@@ -117,6 +117,8 @@ internal class SiloSignInFlow(
     fun backToAddress() {
         if (mutableState.value.busy) return
         withdrawCode()
+        codeJob?.cancel()
+        codeJob = null
         mutableState.value = SiloSignInState()
     }
 
@@ -340,6 +342,7 @@ internal class SiloSignInFlow(
     fun close() {
         withdrawCode()
         stop()
+        pending.clear()
     }
 
     /** The sheet went away without the user leaving (the screen was rebuilt): a waiting code stays saved for next time. */

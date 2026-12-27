@@ -28,6 +28,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -111,7 +112,7 @@ class PluginSyncTest {
         seedPlugins()
         server.enqueue(MockResponse().setResponseCode(403).setBody("""{"message":"Forbidden"}"""))
 
-        PluginRepository.pullFromServer(1)
+        assertFails { PluginRepository.pullFromServer(1) }
 
         assertEquals(listOf(manifestUrl), PluginRepository.uiState.value.repositories.map { it.manifestUrl })
         val stored = Json.decodeFromString<StoredPluginsState>(assertNotNull(PluginStorage.loadState(1)))

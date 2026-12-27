@@ -392,7 +392,8 @@ fun SettingsScreen(
 
         if (isSelectedTab || page == SettingsPage.Root) {
             pageStateHolder.SaveableStateProvider("content") {
-                if (maxWidth >= 768.dp) {
+                // By the smallest side, so that turning the device keeps the layout and what is open in it.
+                if (minOf(maxWidth, maxHeight) >= 600.dp) {
                     TabletSettingsScreen(
                         page = page,
                         scrollToTopRequests = scrollToTopRequests,

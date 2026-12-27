@@ -13,8 +13,20 @@ internal actual object DownloadsStorage {
     actual fun loadPayload(): String? =
         NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
 
+    actual fun loadPayload(profileId: Int): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey, profileId))
+
     actual fun savePayload(payload: String) {
         NSUserDefaults.standardUserDefaults.setObject(payload, forKey = ProfileScopedKey.of(payloadKey))
+    }
+
+    actual fun savePayload(profileId: Int, payload: String?) {
+        val key = ProfileScopedKey.of(payloadKey, profileId)
+        if (payload == null) {
+            NSUserDefaults.standardUserDefaults.removeObjectForKey(key)
+        } else {
+            NSUserDefaults.standardUserDefaults.setObject(payload, forKey = key)
+        }
     }
 
     // A device-wide setting, so it is not scoped to the active profile.

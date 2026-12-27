@@ -260,7 +260,7 @@ private fun DownloadSettingsSection(isTablet: Boolean) {
     }.collectAsStateWithLifecycle()
     val saveFullEpisodeList by DownloadsRepository.saveFullEpisodeList.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var verifying by remember { mutableStateOf(false) }
+    val verifying by DownloadsVerification.running.collectAsStateWithLifecycle()
     var showStorageSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
     rememberDownloadProfileNames()
@@ -361,36 +361,7 @@ private fun DownloadSettingsSection(isTablet: Boolean) {
                 description = stringResource(Res.string.downloads_verify_description),
                 enabled = !verifying,
                 isTablet = isTablet,
-                onClick = {
-                    scope.launch {
-                        verifying = true
-                        val result = try {
-                            DownloadsRepository.verifyAgainstDisk()
-                        } finally {
-                            verifying = false
-                        }
-                        val summary = if (result.changedAnything) {
-                            getString(
-                                Res.string.downloads_verify_result,
-                                result.removedRecords,
-                                result.restoredRecords,
-                                result.cleanedLeftovers,
-                            )
-                        } else {
-                            getString(Res.string.downloads_verify_clean)
-                        }
-                        val notes = buildList {
-                            add(summary)
-                            if (result.unmatchedFiles > 0) {
-                                add(getString(Res.string.downloads_verify_unmatched, result.unmatchedFiles))
-                            }
-                            if (result.unavailableFiles > 0) {
-                                add(getString(Res.string.downloads_verify_unavailable, result.unavailableFiles))
-                            }
-                        }
-                        NuvioToastController.show(notes.joinToString("\n"))
-                    }
-                },
+                onClick = DownloadsVerification::start,
             )
         }
     }

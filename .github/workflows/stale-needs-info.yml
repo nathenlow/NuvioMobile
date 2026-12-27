@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   close_stale:
+    # Issues are off in forks, where the checkout also fails.
+    if: github.repository_owner == 'NuvioMedia'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

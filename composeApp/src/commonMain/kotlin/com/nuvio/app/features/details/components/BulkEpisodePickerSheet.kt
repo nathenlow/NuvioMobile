@@ -56,6 +56,7 @@ private fun MetaVideo.pickKey(): String = "${season ?: 0}x${episode ?: 0}"
  * Tick the episodes to download, by season, such as the 2nd and the 5th. Watched ones carry a check
  * mark. Continue opens the download page for just those.
  */
+@Suppress("NAME_SHADOWING")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BulkEpisodePickerSheet(
@@ -64,6 +65,8 @@ fun BulkEpisodePickerSheet(
     onDismiss: () -> Unit,
     onConfirm: (List<MetaVideo>) -> Unit,
 ) {
+    // Some add-ons list an episode twice.
+    val episodes = remember(episodes) { episodes.distinctBy { it.pickKey() } }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val dismiss: () -> Unit = {

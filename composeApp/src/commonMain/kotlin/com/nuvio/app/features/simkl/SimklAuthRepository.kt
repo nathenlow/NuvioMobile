@@ -1,6 +1,7 @@
 package com.nuvio.app.features.simkl
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tracking.TrackingAuthProvider
 import com.nuvio.app.features.tracking.TrackingCapability
 import com.nuvio.app.features.tracking.TrackingProviderDescriptor
@@ -58,6 +59,10 @@ object SimklAuthRepository : TrackingAuthProvider {
     private var hasLoaded = false
     private var storedState = SimklStoredAuthState()
     private var accessToken: String? = null
+    private var signInGeneration = 0L
+
+    /** Changes with the profile and with a disconnect, so that late answers can be told apart. */
+    internal fun activeAccount(): Any = ProfileRepository.activeProfileId to signInGeneration
 
     init {
         TrackingProviderRegistry.register(this)
@@ -73,6 +78,7 @@ object SimklAuthRepository : TrackingAuthProvider {
     }
 
     override fun clearLocalState() {
+        signInGeneration += 1L
         hasLoaded = false
         storedState = SimklStoredAuthState()
         accessToken = null
@@ -162,6 +168,7 @@ object SimklAuthRepository : TrackingAuthProvider {
 
     fun onDisconnectRequested() {
         ensureLoaded()
+        signInGeneration += 1L
         accessToken = null
         SimklAuthStorage.saveAccessToken(null)
         clearPendingAuthorization()
@@ -196,11 +203,16 @@ object SimklAuthRepository : TrackingAuthProvider {
      * Returns the cached plan, refetching `/users/settings` once when it is still unknown or does
      * not prove Pro/VIP. Used to validate the rewatch setting at the moment the user enables it.
      */
-    suspend fun ensurePlanLoaded(): String? {
-        authorizedAccessToken() ?: return storedState.accountType
-        if (isSimklRewatchPlanEligible(storedState.accountType)) return storedState.accountType
-        fetchAndStoreUserSettings()
-        return storedState.accountType
+    suspend fun ensurePlanLoaded(): String? = checkPlan().plan
+
+    /** [known] is false when Simkl could not be asked, which says nothing about the plan. */
+    class PlanCheck(val plan: String?, val known: Boolean)
+
+    suspend fun checkPlan(): PlanCheck {
+        authorizedAccessToken() ?: return PlanCheck(storedState.accountType, known = false)
+        if (isSimklRewatchPlanEligible(storedState.accountType)) return PlanCheck(storedState.accountType, known = true)
+        val known = fetchAndStoreUserSettings()
+        return PlanCheck(storedState.accountType, known)
     }
 
     /**
@@ -283,6 +295,8 @@ object SimklAuthRepository : TrackingAuthProvider {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                // The sign-in belongs to a profile that is no longer loaded.
+                if ((error as? SimklApiException)?.errorCode == SIMKL_ACCOUNT_CHANGED) return@withLock
                 log.w { "Simkl token exchange failed: ${error.message}" }
                 clearPendingAuthorization()
                 persistMetadata()
@@ -345,6 +359,7 @@ object SimklAuthRepository : TrackingAuthProvider {
     }
 
     private fun loadFromDisk() {
+        signInGeneration += 1L
         hasLoaded = true
         storedState = SimklAuthStorage.loadMetadataPayload()
             ?.trim()
@@ -373,10 +388,11 @@ object SimklAuthRepository : TrackingAuthProvider {
             clearPendingAuthorization()
             persistMetadata()
         }
-        publish(error = null)
+        publish(isLoading = false, error = null)
     }
 
     private fun invalidateCredentials(error: SimklAuthError) {
+        signInGeneration += 1L
         accessToken = null
         SimklAuthStorage.saveAccessToken(null)
         clearPendingAuthorization()

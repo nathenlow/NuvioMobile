@@ -33,6 +33,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import com.nuvio.app.features.autosync.AutoSyncMpvEngineController
 import com.nuvio.app.features.streams.redactedForLogs
 import com.nuvio.app.features.usenet.UsenetPlayback
 import kotlinx.coroutines.runBlocking
@@ -45,6 +46,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
@@ -264,6 +266,7 @@ private fun ExoPlayerSurface(
     val latestOnInitialPositionHandled = rememberUpdatedState(onInitialPositionHandled)
     val latestPlayWhenReady = rememberUpdatedState(playWhenReady)
     val coroutineScope = rememberCoroutineScope()
+    val systemControls = remember { PlayerSystemControls() }
 
     val playerSettings = remember {
         PlayerSettingsRepository.ensureLoaded()
@@ -360,6 +363,11 @@ private fun ExoPlayerSurface(
     val isLocalFileSource = remember(resolvedMediaItem) {
         resolvedMediaItem.isLocalFileSource()
     }
+    // Known from the address, or found by probing the source after a first failure.
+    val sourceMimeType = resolvedMediaItem.localConfiguration?.mimeType
+    // Speed of the current source, kept when its player is rebuilt.
+    val playbackParameters = remember(playerSourceKey) { AtomicReference(PlaybackParameters.DEFAULT) }
+    val vodPlayheadBytes = remember { AtomicLong(0L) }
 
     val extractorsFactory = remember(sourceUrl) {
         DefaultExtractorsFactory()
@@ -385,7 +393,7 @@ private fun ExoPlayerSurface(
         sanitizedSourceResponseHeaders,
         useYoutubeChunkedPlayback,
         externalSubtitles,
-        normalizedStreamType,
+        sourceMimeType,
         isLocalFileSource,
         playerSettings.vodCacheEnabled,
         playerSettings.vodCacheSizeMode,
@@ -400,14 +408,9 @@ private fun ExoPlayerSurface(
             useLongReadTimeout = loopbackSource,
             externalSubtitles = externalSubtitles,
         )
-        val mimeType = playbackMediaItemFromUrl(
-            url = sourceUrl,
-            responseHeaders = sanitizedSourceResponseHeaders,
-            streamType = normalizedStreamType,
-        ).localConfiguration?.mimeType
-        val adaptive = mimeType == MimeTypes.APPLICATION_M3U8 ||
-            mimeType == MimeTypes.APPLICATION_MPD ||
-            mimeType == MimeTypes.APPLICATION_SS
+        val adaptive = sourceMimeType == MimeTypes.APPLICATION_M3U8 ||
+            sourceMimeType == MimeTypes.APPLICATION_MPD ||
+            sourceMimeType == MimeTypes.APPLICATION_SS
         // A torrent response that closes early would be stored as the whole file.
         // The next open past that length then fails before the stream can resume.
         if (loopbackSource && playerSettings.vodCacheEnabled && !useYoutubeChunkedPlayback && !adaptive) {
@@ -423,7 +426,7 @@ private fun ExoPlayerSurface(
         ) {
             // upstream ends in a DefaultDataSource, which opens the data: init segment this may add.
             when {
-                mimeType == MimeTypes.APPLICATION_M3U8 -> HlsParameterSetInitDataSource.Factory(upstream)
+                sourceMimeType == MimeTypes.APPLICATION_M3U8 -> HlsParameterSetInitDataSource.Factory(upstream)
                 // Extractors read a few bytes at a time, and each read of a file is a system call.
                 isLocalFileSource && !adaptive -> BufferedReadDataSource.Factory(upstream)
                 else -> upstream
@@ -473,6 +476,7 @@ private fun ExoPlayerSurface(
         sanitizedSourceResponseHeaders,
         drmSessionManagerProvider,
         normalizedStreamType,
+        sourceMimeType,
         useYoutubeChunkedPlayback,
         effectiveDecoderPriority,
         initialPositionRequestKey,
@@ -636,24 +640,30 @@ private fun ExoPlayerSurface(
             hasActiveSubtitle = false,
             useCustomSubtitles = false,
         )
+        player.playbackParameters = playbackParameters.get()
         player
     }
+    val vodCacheSession = remember(exoPlayer) { VodCache.openSession() }
 
     val nowPlayingController = remember(context, exoPlayer) {
         AndroidPlayerNowPlayingController(
             context = context,
             controls = AndroidPlayerNowPlayingController.PlaybackControls(
-                play = {
-                    exoPlayer.playWhenReady = true
-                    exoPlayer.play()
+                play = { systemControls.setPlaying(true) { exoPlayer.play() } },
+                pause = { systemControls.setPlaying(false) { exoPlayer.pause() } },
+                seekTo = { positionMs ->
+                    systemControls.seekTo(positionMs) { exoPlayer.seekTo(positionMs.coerceAtLeast(0L)) }
                 },
-                pause = exoPlayer::pause,
-                seekTo = { positionMs -> exoPlayer.seekTo(positionMs.coerceAtLeast(0L)) },
                 seekBy = { offsetMs ->
-                    exoPlayer.seekTo((exoPlayer.currentPosition + offsetMs).coerceAtLeast(0L))
+                    systemControls.seekBy(offsetMs) {
+                        exoPlayer.seekTo((exoPlayer.currentPosition + offsetMs).coerceAtLeast(0L))
+                    }
                 },
             ),
         )
+    }
+    PauseWhenAudioBecomesNoisy(exoPlayer) {
+        if (exoPlayer.playWhenReady) systemControls.setPlaying(false) { exoPlayer.pause() }
     }
 
     fun dispatchExoPlayerSnapshot() {
@@ -688,7 +698,7 @@ private fun ExoPlayerSurface(
 
     LaunchedEffect(exoPlayer, resolvedMediaItem, initialPositionRequestKey, playbackResumeGeneration) {
         val mediaItem = attachedAddonSubtitleConfig?.let { config ->
-            resolvedMediaItem.buildUpon().setSubtitleConfigurations(listOf(config)).build()
+            resolvedMediaItem.withSubtitles(startupSubtitleConfigurations(externalSubtitles) + config)
         } ?: resolvedMediaItem
         val requestedStartPositionMs = stallSession.prepareStartPositionMs(fallbackStartPositionMs)
         playbackDiagnostics.attempt += 1
@@ -716,6 +726,7 @@ private fun ExoPlayerSurface(
     }
 
     val pendingSubtitleTrackIndex = remember { mutableListOf<Int>() }
+    var pendingAddonSubtitleId by remember { mutableStateOf<String?>(null) }
     val pendingAudioTrackSelection = remember { mutableListOf<TrackSelectionSnapshot>() }
     var subtitleSelectionJob by remember { mutableStateOf<Job?>(null) }
     val isInPip = rememberIsInPictureInPicture()
@@ -762,16 +773,16 @@ private fun ExoPlayerSurface(
 
     DisposableEffect(exoPlayer) {
         PlayerPictureInPictureManager.registerPausePlaybackCallback {
-            exoPlayer.pause()
+            systemControls.setPlaying(false) { exoPlayer.pause() }
         }
         PlayerPictureInPictureManager.registerTogglePlaybackCallback {
             if (exoPlayer.isPlaying) {
-                exoPlayer.pause()
+                systemControls.setPlaying(false) { exoPlayer.pause() }
             } else {
                 if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_ENDED) {
                     exoPlayer.seekTo(0L)
                 }
-                exoPlayer.play()
+                systemControls.setPlaying(true) { exoPlayer.play() }
             }
         }
 
@@ -787,6 +798,7 @@ private fun ExoPlayerSurface(
                     error,
                 )
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                preserveAudioSelectionForReload("decoder fallback")
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 latestOnError.value(null)
                 return
@@ -933,7 +945,8 @@ private fun ExoPlayerSurface(
                 UsenetPlayback.onFirstFrame(sourceUrl)
             }
 
-            override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            override fun onPlaybackParametersChanged(newParameters: PlaybackParameters) {
+                playbackParameters.set(newParameters)
                 dispatchExoPlayerSnapshot()
             }
 
@@ -974,6 +987,15 @@ private fun ExoPlayerSurface(
                         exoPlayer.selectTrackByIndex(C.TRACK_TYPE_TEXT, idx)
                     }
                 }
+                pendingAddonSubtitleId?.let { id ->
+                    // Ids of attached tracks get a prefix from the player.
+                    if (exoPlayer.selectTrackByPredicate(C.TRACK_TYPE_TEXT, "id=$id") { _, format ->
+                            format.id?.endsWith(id) == true
+                        }
+                    ) {
+                        pendingAddonSubtitleId = null
+                    }
+                }
                 // Trigger player rebuild with video effects when ASS track becomes selected
                 // and render mode is VIDEO_EFFECT.
                 if (!videoEffectsNeeded && useLibass && libassRenderMode != "OVERLAY") {
@@ -1009,6 +1031,7 @@ private fun ExoPlayerSurface(
                             pendingSubtitleTrackIndex.add(selectedSubIdx)
                         }
                         fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        preserveAudioSelectionForReload("video effect rebuild")
                         videoEffectsNeeded = true
                     }
                 }
@@ -1066,7 +1089,7 @@ private fun ExoPlayerSurface(
             if (VodCache.playheadBytesProvider != null) {
                 VodCache.playheadBytesProvider = null
             }
-            VodCache.evictCachedSession()
+            VodCache.evictCachedSession(vodCacheSession)
         }
     }
 
@@ -1074,16 +1097,8 @@ private fun ExoPlayerSurface(
         if (!playerSettings.vodCacheEnabled) {
             return@DisposableEffect onDispose { }
         }
-        val provider = {
-            val duration = exoPlayer.duration
-            val position = exoPlayer.currentPosition
-            val bitrate = exoPlayer.videoFormat?.bitrate ?: 0
-            if (duration > 0L && position > 0L && bitrate > 0) {
-                position * bitrate.toLong() / 8_000L
-            } else {
-                0L
-            }
-        }
+        // Asked from a loading thread, where the player itself must not be read.
+        val provider = vodPlayheadBytes::get
         VodCache.playheadBytesProvider = provider
         onDispose {
             if (VodCache.playheadBytesProvider === provider) {
@@ -1102,7 +1117,7 @@ private fun ExoPlayerSurface(
     val latestChapterSourceHeaders = rememberUpdatedState(sanitizedSourceHeaders)
     LaunchedEffect(exoPlayer) {
         onControllerReady(
-            autoSyncCoordinator.wrap(object : PlayerEngineController { // AutoSync hook
+            autoSyncCoordinator.wrap(systemControls, object : PlayerEngineController { // AutoSync hook
                 override val playbackEngine = AndroidPlaybackEngine.ExoPlayer
 
                 private val audioTrackCache = AudioTrackCache()
@@ -1259,7 +1274,7 @@ private fun ExoPlayerSurface(
                     }
                     subtitleSelectionJob = coroutineScope.launch {
                         val currentPosition = exoPlayer.currentPosition
-                        val wasPlaying = exoPlayer.isPlaying
+                        val wasPlaying = exoPlayer.playWhenReady
                         val currentMediaItem = exoPlayer.currentMediaItem ?: run {
                             Log.e(TAG, "setSubtitleUri: currentMediaItem is null, aborting")
                             return@launch
@@ -1279,9 +1294,9 @@ private fun ExoPlayerSurface(
                             "setSubtitleUri: subtitleConfig built, uri=${url.redactedForLogs()}, mime=${subtitleConfig.mimeType}, selectionFlags=${subtitleConfig.selectionFlags}"
                         )
                         attachedAddonSubtitleConfig = subtitleConfig
-                        val newMediaItem = currentMediaItem.buildUpon()
-                            .setSubtitleConfigurations(listOf(subtitleConfig))
-                            .build()
+                        pendingAddonSubtitleId = subtitleConfig.id
+                        val newMediaItem = currentMediaItem
+                            .withSubtitles(startupSubtitleConfigurations(externalSubtitles) + subtitleConfig)
                         Log.d(TAG, "setSubtitleUri: newMediaItem subtitleConfigs count=${newMediaItem.localConfiguration?.subtitleConfigurations?.size}")
                         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                             .buildUpon()
@@ -1304,19 +1319,17 @@ private fun ExoPlayerSurface(
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     selectedExternalSubtitleMimeType = null
                     attachedAddonSubtitleConfig = null
+                    pendingAddonSubtitleId = null
                     val currentPosition = exoPlayer.currentPosition
-                    val wasPlaying = exoPlayer.isPlaying
+                    val wasPlaying = exoPlayer.playWhenReady
                     val currentMediaItem = exoPlayer.currentMediaItem ?: return
-                    if (currentMediaItem.localConfiguration?.subtitleConfigurations?.isNotEmpty() == true) {
+                    val ownSubtitles = startupSubtitleConfigurations(externalSubtitles)
+                    selectSubtitleTrack(-1)
+                    if (currentMediaItem.localConfiguration?.subtitleConfigurations.orEmpty() != ownSubtitles) {
                         preserveAudioSelectionForReload("clearExternalSubtitle")
-                        val newMediaItem = currentMediaItem.buildUpon()
-                            .setSubtitleConfigurations(emptyList())
-                            .build()
-                        exoPlayer.setPlaybackMediaItem(newMediaItem, currentPosition)
+                        exoPlayer.setPlaybackMediaItem(currentMediaItem.withSubtitles(ownSubtitles), currentPosition)
                         exoPlayer.prepare()
                         exoPlayer.playWhenReady = wasPlaying
-                    } else {
-                        selectSubtitleTrack(-1)
                     }
                     Log.d(TAG, "clearExternalSubtitle: done, position=$currentPosition")
                 }
@@ -1328,17 +1341,17 @@ private fun ExoPlayerSurface(
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     selectedExternalSubtitleMimeType = null
                     attachedAddonSubtitleConfig = null
+                    pendingAddonSubtitleId = null
                     val currentPosition = exoPlayer.currentPosition
-                    val wasPlaying = exoPlayer.isPlaying
+                    val wasPlaying = exoPlayer.playWhenReady
                     val currentMediaItem = exoPlayer.currentMediaItem ?: return
-                    if (currentMediaItem.localConfiguration?.subtitleConfigurations?.isNotEmpty() == true) {
+                    // An attached add-on subtitle comes after the source's own ones, so the index still fits.
+                    val ownSubtitles = startupSubtitleConfigurations(externalSubtitles)
+                    if (currentMediaItem.localConfiguration?.subtitleConfigurations.orEmpty() != ownSubtitles) {
                         pendingSubtitleTrackIndex.clear()
                         pendingSubtitleTrackIndex.add(trackIndex)
                         preserveAudioSelectionForReload("clearExternalSubtitleAndSelect")
-                        val newMediaItem = currentMediaItem.buildUpon()
-                            .setSubtitleConfigurations(emptyList())
-                            .build()
-                        exoPlayer.setPlaybackMediaItem(newMediaItem, currentPosition)
+                        exoPlayer.setPlaybackMediaItem(currentMediaItem.withSubtitles(ownSubtitles), currentPosition)
                         exoPlayer.prepare()
                         exoPlayer.playWhenReady = wasPlaying
                     } else {
@@ -1417,6 +1430,7 @@ private fun ExoPlayerSurface(
     LaunchedEffect(exoPlayer) {
         while (isActive) {
             dispatchExoPlayerSnapshot()
+            vodPlayheadBytes.set(exoPlayer.playheadBytes())
             delay(250L)
         }
     }
@@ -1502,6 +1516,7 @@ private fun LibmpvPlayerSurface(
     val latestOnError = rememberUpdatedState(onError)
     val latestPlayWhenReady = rememberUpdatedState(playWhenReady)
     val coroutineScope = rememberCoroutineScope()
+    val systemControls = remember { PlayerSystemControls() }
     val playbackDiagnostics = remember { PlaybackDiagnostics() }
     val sanitizedSourceHeaders = remember(sourceHeaders) {
         sanitizePlaybackHeaders(sourceHeaders)
@@ -1521,10 +1536,10 @@ private fun LibmpvPlayerSurface(
             AndroidPlayerNowPlayingController(
                 context = context,
                 controls = AndroidPlayerNowPlayingController.PlaybackControls(
-                    play = { view.setPaused(false) },
-                    pause = { view.setPaused(true) },
-                    seekTo = { positionMs -> view.seekToMs(positionMs) },
-                    seekBy = { offsetMs -> view.seekByMs(offsetMs) },
+                    play = { systemControls.setPlaying(true) { view.setPaused(false) } },
+                    pause = { systemControls.setPlaying(false) { view.setPaused(true) } },
+                    seekTo = { positionMs -> systemControls.seekTo(positionMs) { view.seekToMs(positionMs) } },
+                    seekBy = { offsetMs -> systemControls.seekBy(offsetMs) { view.seekByMs(offsetMs) } },
                 ),
             )
         }
@@ -1535,6 +1550,9 @@ private fun LibmpvPlayerSurface(
     }
 
     val mpvPaused = remember { AtomicBoolean(true) }
+    PauseWhenAudioBecomesNoisy(playerViewRef) {
+        if (!mpvPaused.get()) systemControls.setPlaying(false) { playerViewRef?.setPaused(true) }
+    }
     val isForeground = remember { AtomicBoolean(true) }
     val latestSourceUrl = rememberUpdatedState(sourceUrl)
     val errorLog = remember(playerViewRef) { MpvErrorLog() }
@@ -1760,18 +1778,18 @@ private fun LibmpvPlayerSurface(
     DisposableEffect(playerViewRef) {
         val view = playerViewRef ?: return@DisposableEffect onDispose {}
         PlayerPictureInPictureManager.registerPausePlaybackCallback {
-            view.setPaused(true)
+            systemControls.setPlaying(false) { view.setPaused(true) }
         }
         PlayerPictureInPictureManager.registerTogglePlaybackCallback {
             coroutineScope.launch {
                 val snapshot = view.snapshot()
                 if (snapshot.isPlaying) {
-                    view.setPaused(true)
+                    systemControls.setPlaying(false) { view.setPaused(true) }
                 } else {
                     if (snapshot.isEnded) {
                         view.seekToMs(0L)
                     }
-                    view.setPaused(false)
+                    systemControls.setPlaying(true) { view.setPaused(false) }
                 }
             }
         }
@@ -1823,12 +1841,13 @@ private fun LibmpvPlayerSurface(
     LaunchedEffect(playerViewRef, sourceUrl, sourceAudioUrl, sanitizedSourceHeaders, externalSubtitles) {
         val view = playerViewRef ?: return@LaunchedEffect
         onControllerReady(
-            autoSyncCoordinator.wrap( // AutoSync hook
+            object : AutoSyncMpvEngineController( // AutoSync hook
                 view.controller(context, nowPlayingController) {
                     startupErrorReported.set(false)
                 },
+                autoSyncCoordinator,
                 view::replaceExternalSubtitle,
-            ),
+            ), PlayerSystemControlSource by systemControls {},
         )
     }
 
@@ -1983,6 +2002,15 @@ private fun LibmpvPlayerSurface(
         )
         playerViewRef?.let { view -> StyledSubtitleOverlay(view.subtitleCues, view.subtitleStyle) }
     }
+}
+
+private fun MediaItem.withSubtitles(subtitles: List<MediaItem.SubtitleConfiguration>): MediaItem =
+    buildUpon().setSubtitleConfigurations(subtitles).build()
+
+/** Roughly where playback is in the file; 0 when unknown. */
+private fun ExoPlayer.playheadBytes(): Long {
+    val bitrate = videoFormat?.bitrate ?: 0
+    return if (duration > 0L && currentPosition > 0L && bitrate > 0) currentPosition * bitrate.toLong() / 8_000L else 0L
 }
 
 private tailrec fun Context.findActivity(): Activity? =

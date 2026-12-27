@@ -82,7 +82,7 @@ fun BulkDownloadScreen(
 
     var actionsFor by remember { mutableStateOf<String?>(null) }
     var switchFor by remember { mutableStateOf<String?>(null) }
-    var queuing by remember { mutableStateOf(false) }
+    val queuing by session.queuing.collectAsStateWithLifecycle()
     var confirmCancelSeries by remember { mutableStateOf(false) }
     /** The videos waiting for the user to decide what to do about space. */
     var spaceFor by remember { mutableStateOf<Set<String>?>(null) }
@@ -93,7 +93,8 @@ fun BulkDownloadScreen(
     }
 
     val downloadByKey = remember(downloads.items) {
-        downloads.items.associateBy { it.logicalContentKey }
+        // While a finished copy is being replaced, the row shows the download that is under way.
+        downloads.items.sortedBy { it.status != DownloadStatus.Completed }.associateBy { it.logicalContentKey }
     }
     val selectable = episodes.filter { it.selected != null }
     val ready = selectable.size
@@ -122,17 +123,7 @@ fun BulkDownloadScreen(
             spaceFor = videoIds.toSet()
             return
         }
-        scope.launch {
-            queuing = true
-            val queued = try {
-                session.download(videoIds, targets.orEmpty())
-            } finally {
-                queuing = false
-            }
-            if (queued > 0) {
-                NuvioToastController.show(getString(Res.string.bulk_download_queued, queued))
-            }
-        }
+        session.queue(videoIds, targets.orEmpty())
     }
 
     NuvioScreen {

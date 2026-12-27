@@ -46,6 +46,11 @@ internal actual object DownloadsPlatformDownloader {
         return downloadScheduler ?: AndroidDownloadScheduler(context.applicationContext).also { downloadScheduler = it }
     }
 
+    actual fun fileNamesInTransfer(): Set<String> =
+        downloadScheduler?.store?.transfers?.value?.values.orEmpty()
+            .filter { it.item.status != DownloadStatus.Completed }
+            .mapTo(hashSetOf()) { it.item.fileName }
+
     internal fun managedTransfers(): List<AndroidDownloadTransfer> =
         downloadScheduler?.store?.transfers?.value?.values?.toList().orEmpty()
 
@@ -111,6 +116,7 @@ internal actual object DownloadsPlatformDownloader {
         val context = appContext ?: return emptyList()
         return AndroidDownloadStorage.volumes(context)
             .flatMap { it.directory.list()?.toList().orEmpty() }
+            .filterNot { it.endsWith(MOVING_SUFFIX) }
             .distinct()
     }
 
@@ -375,7 +381,7 @@ private suspend fun moveEntry(source: File, destination: File, onBytes: (Long) -
         onBytes(size)
         return
     }
-    val temporary = File(destination.parentFile, destination.name + ".moving")
+    val temporary = File(destination.parentFile, destination.name + MOVING_SUFFIX)
     try {
         source.inputStream().use { input ->
             temporary.outputStream().use { output ->

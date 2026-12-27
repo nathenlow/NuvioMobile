@@ -31,13 +31,15 @@ import com.nuvio.app.features.usenet.UsenetIndexerProblem
 import com.nuvio.app.features.usenet.UsenetIndexerStatus
 import com.nuvio.app.features.usenet.UsenetNoticeDialog
 import com.nuvio.app.features.usenet.UsenetPlatform
-import com.nuvio.app.features.usenet.UsenetProvider
 import com.nuvio.app.features.usenet.UsenetPlayback
+import com.nuvio.app.features.usenet.UsenetProvider
 import com.nuvio.app.features.usenet.UsenetRepository
-import com.nuvio.app.features.usenet.UsenetStartupReport
 import com.nuvio.app.features.usenet.UsenetSort
 import com.nuvio.app.features.usenet.UsenetSourceConfiguration
+import com.nuvio.app.features.usenet.UsenetStartupReport
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.action_remove
+import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.usenet_add_indexer
 import nuvio.composeapp.generated.resources.usenet_add_provider
 import nuvio.composeapp.generated.resources.usenet_automatic
@@ -51,13 +53,20 @@ import nuvio.composeapp.generated.resources.usenet_cache_nzb_description
 import nuvio.composeapp.generated.resources.usenet_connections
 import nuvio.composeapp.generated.resources.usenet_connections_description
 import nuvio.composeapp.generated.resources.usenet_days
+import nuvio.composeapp.generated.resources.usenet_download_user_agent
 import nuvio.composeapp.generated.resources.usenet_exclude_full_disc
 import nuvio.composeapp.generated.resources.usenet_exclude_full_disc_description
 import nuvio.composeapp.generated.resources.usenet_exclude_low_quality
+import nuvio.composeapp.generated.resources.usenet_fallback
+import nuvio.composeapp.generated.resources.usenet_fallback_description
+import nuvio.composeapp.generated.resources.usenet_fallback_max_attempts
+import nuvio.composeapp.generated.resources.usenet_fallback_max_attempts_description
 import nuvio.composeapp.generated.resources.usenet_fast_mkv
 import nuvio.composeapp.generated.resources.usenet_fast_mkv_description
 import nuvio.composeapp.generated.resources.usenet_fast_nzb
 import nuvio.composeapp.generated.resources.usenet_fast_nzb_description
+import nuvio.composeapp.generated.resources.usenet_filters
+import nuvio.composeapp.generated.resources.usenet_filters_hint
 import nuvio.composeapp.generated.resources.usenet_gb
 import nuvio.composeapp.generated.resources.usenet_hide_duplicates
 import nuvio.composeapp.generated.resources.usenet_hide_duplicates_description
@@ -73,11 +82,22 @@ import nuvio.composeapp.generated.resources.usenet_indexer_problem_response
 import nuvio.composeapp.generated.resources.usenet_indexer_problem_unreachable
 import nuvio.composeapp.generated.resources.usenet_indexer_results
 import nuvio.composeapp.generated.resources.usenet_indexer_results_description
+import nuvio.composeapp.generated.resources.usenet_last_startup
+import nuvio.composeapp.generated.resources.usenet_last_startup_none
+import nuvio.composeapp.generated.resources.usenet_last_startup_summary
 import nuvio.composeapp.generated.resources.usenet_low_memory
 import nuvio.composeapp.generated.resources.usenet_max_age
+import nuvio.composeapp.generated.resources.usenet_max_consecutive_missing
+import nuvio.composeapp.generated.resources.usenet_max_consecutive_missing_description
+import nuvio.composeapp.generated.resources.usenet_max_missing_articles
+import nuvio.composeapp.generated.resources.usenet_max_missing_articles_description
 import nuvio.composeapp.generated.resources.usenet_max_size
 import nuvio.composeapp.generated.resources.usenet_min_resolution
 import nuvio.composeapp.generated.resources.usenet_no_limit
+import nuvio.composeapp.generated.resources.usenet_prefetch_results
+import nuvio.composeapp.generated.resources.usenet_prefetch_results_description
+import nuvio.composeapp.generated.resources.usenet_prewarm
+import nuvio.composeapp.generated.resources.usenet_prewarm_description
 import nuvio.composeapp.generated.resources.usenet_priority_value
 import nuvio.composeapp.generated.resources.usenet_profile
 import nuvio.composeapp.generated.resources.usenet_profile_description
@@ -89,6 +109,10 @@ import nuvio.composeapp.generated.resources.usenet_ranking_balanced
 import nuvio.composeapp.generated.resources.usenet_ranking_balanced_desc
 import nuvio.composeapp.generated.resources.usenet_ranking_best
 import nuvio.composeapp.generated.resources.usenet_ranking_best_desc
+import nuvio.composeapp.generated.resources.usenet_ranking_custom
+import nuvio.composeapp.generated.resources.usenet_ranking_custom_desc
+import nuvio.composeapp.generated.resources.usenet_ranking_customize
+import nuvio.composeapp.generated.resources.usenet_ranking_customize_desc
 import nuvio.composeapp.generated.resources.usenet_ranking_dual_audio
 import nuvio.composeapp.generated.resources.usenet_ranking_hd_sdr
 import nuvio.composeapp.generated.resources.usenet_ranking_hd_sdr_desc
@@ -100,8 +124,12 @@ import nuvio.composeapp.generated.resources.usenet_ranking_original_desc
 import nuvio.composeapp.generated.resources.usenet_ranking_smaller
 import nuvio.composeapp.generated.resources.usenet_ranking_smaller_desc
 import nuvio.composeapp.generated.resources.usenet_ranking_title
+import nuvio.composeapp.generated.resources.usenet_read_ahead
+import nuvio.composeapp.generated.resources.usenet_read_ahead_description
 import nuvio.composeapp.generated.resources.usenet_result_limit
 import nuvio.composeapp.generated.resources.usenet_result_limit_description
+import nuvio.composeapp.generated.resources.usenet_search_user_agent
+import nuvio.composeapp.generated.resources.usenet_section_diagnostics
 import nuvio.composeapp.generated.resources.usenet_section_indexers
 import nuvio.composeapp.generated.resources.usenet_section_none
 import nuvio.composeapp.generated.resources.usenet_section_playback
@@ -111,50 +139,26 @@ import nuvio.composeapp.generated.resources.usenet_self_hosted
 import nuvio.composeapp.generated.resources.usenet_self_hosted_description
 import nuvio.composeapp.generated.resources.usenet_show_release_names
 import nuvio.composeapp.generated.resources.usenet_show_release_names_description
-import nuvio.composeapp.generated.resources.usenet_stream_formatter
-import nuvio.composeapp.generated.resources.usenet_stream_formatter_description
 import nuvio.composeapp.generated.resources.usenet_sort_indexer
 import nuvio.composeapp.generated.resources.usenet_sort_largest
 import nuvio.composeapp.generated.resources.usenet_sort_newest
+import nuvio.composeapp.generated.resources.usenet_sort_priority
+import nuvio.composeapp.generated.resources.usenet_sort_priority_hint
 import nuvio.composeapp.generated.resources.usenet_sort_quality
 import nuvio.composeapp.generated.resources.usenet_sort_results
 import nuvio.composeapp.generated.resources.usenet_sort_smallest
 import nuvio.composeapp.generated.resources.usenet_source_disabled
 import nuvio.composeapp.generated.resources.usenet_sources_needed
+import nuvio.composeapp.generated.resources.usenet_sources_remove
+import nuvio.composeapp.generated.resources.usenet_sources_remove_message
 import nuvio.composeapp.generated.resources.usenet_sources_save_error
 import nuvio.composeapp.generated.resources.usenet_sources_title
-import nuvio.composeapp.generated.resources.usenet_throughput
-import nuvio.composeapp.generated.resources.usenet_stats_title
 import nuvio.composeapp.generated.resources.usenet_stats_row_desc
-import nuvio.composeapp.generated.resources.usenet_section_diagnostics
-import nuvio.composeapp.generated.resources.usenet_last_startup
-import nuvio.composeapp.generated.resources.usenet_last_startup_summary
-import nuvio.composeapp.generated.resources.usenet_last_startup_none
-import nuvio.composeapp.generated.resources.usenet_ranking_custom
-import nuvio.composeapp.generated.resources.usenet_ranking_custom_desc
-import nuvio.composeapp.generated.resources.usenet_ranking_customize
-import nuvio.composeapp.generated.resources.usenet_ranking_customize_desc
-import nuvio.composeapp.generated.resources.usenet_fallback
-import nuvio.composeapp.generated.resources.usenet_fallback_description
-import nuvio.composeapp.generated.resources.usenet_fallback_max_attempts
-import nuvio.composeapp.generated.resources.usenet_fallback_max_attempts_description
-import nuvio.composeapp.generated.resources.usenet_download_user_agent
-import nuvio.composeapp.generated.resources.usenet_max_consecutive_missing
-import nuvio.composeapp.generated.resources.usenet_max_consecutive_missing_description
-import nuvio.composeapp.generated.resources.usenet_max_missing_articles
-import nuvio.composeapp.generated.resources.usenet_max_missing_articles_description
-import nuvio.composeapp.generated.resources.usenet_prefetch_results
-import nuvio.composeapp.generated.resources.usenet_prefetch_results_description
-import nuvio.composeapp.generated.resources.usenet_prewarm
-import nuvio.composeapp.generated.resources.usenet_prewarm_description
-import nuvio.composeapp.generated.resources.usenet_read_ahead
-import nuvio.composeapp.generated.resources.usenet_read_ahead_description
-import nuvio.composeapp.generated.resources.usenet_search_user_agent
+import nuvio.composeapp.generated.resources.usenet_stats_title
+import nuvio.composeapp.generated.resources.usenet_stream_formatter
+import nuvio.composeapp.generated.resources.usenet_stream_formatter_description
+import nuvio.composeapp.generated.resources.usenet_throughput
 import nuvio.composeapp.generated.resources.usenet_user_agent_default
-import nuvio.composeapp.generated.resources.usenet_filters
-import nuvio.composeapp.generated.resources.usenet_filters_hint
-import nuvio.composeapp.generated.resources.usenet_sort_priority
-import nuvio.composeapp.generated.resources.usenet_sort_priority_hint
 import org.jetbrains.compose.resources.stringResource
 
 private val MIN_RESOLUTIONS = listOf(0, 480, 720, 1080, 2160)
@@ -221,6 +225,27 @@ internal fun LazyListScope.usenetSettingsContent(
                         }
                     },
                 )
+                if (uiState.error && !uiState.loaded) {
+                    val confirmRemove = rememberConfirmation(
+                        title = stringResource(Res.string.usenet_sources_remove),
+                        message = stringResource(Res.string.usenet_sources_remove_message),
+                        confirmText = stringResource(Res.string.action_remove),
+                    ) { UsenetRepository.removeProfile(uiState.profileId) }
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.action_retry),
+                        description = null,
+                        isTablet = isTablet,
+                        onClick = UsenetRepository::retry,
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.usenet_sources_remove),
+                        description = null,
+                        isTablet = isTablet,
+                        onClick = confirmRemove,
+                    )
+                }
                 SettingsGroupDivider(isTablet = isTablet)
                 SourcesLabel(stringResource(Res.string.usenet_section_providers), isTablet)
                 if (sources.providers.isEmpty()) EmptyLine(isTablet)

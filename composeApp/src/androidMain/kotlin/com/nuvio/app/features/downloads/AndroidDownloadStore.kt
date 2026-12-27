@@ -1,7 +1,9 @@
 package com.nuvio.app.features.downloads
 
 import android.util.AtomicFile
+import android.util.Log
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +23,10 @@ internal data class AndroidDownloadTransfer(
     val queued: Boolean = false,
     /** Position in the waiting line; lower starts first. */
     val queueOrder: Long = 0L,
+    /** The job carrying this download when it is another download's, which went on with this one. */
+    val carrierJobId: Int? = null,
+    /** Stopped with "Pause all" in the notification, so "Resume all" there starts it again. */
+    val pausedWithAll: Boolean = false,
 )
 
 internal class AndroidDownloadStore(private val directory: File) {
@@ -42,13 +48,16 @@ internal class AndroidDownloadStore(private val directory: File) {
                 waitingForDrive = false,
                 waitingForSpace = false,
             ),
-            jobId = previous?.jobId ?: ((state.value.values.maxOfOrNull { it.jobId } ?: 0) + 1),
+            jobId = previous?.jobId?.takeIf { id -> state.value.values.none { it.carrierJobId == id } } ?: nextJobId(),
             generation = UUID.randomUUID().toString(),
             validator = previous?.validator,
         )
         save(transfer)
         transfer
     }
+
+    private fun nextJobId(): Int =
+        (state.value.values.maxOfOrNull { maxOf(it.jobId, it.carrierJobId ?: 0) } ?: 0) + 1
 
     fun update(
         fileName: String,
@@ -64,8 +73,18 @@ internal class AndroidDownloadStore(private val directory: File) {
         state.value = state.value - fileName
     }
 
+    /** A full storage must not stop the app, so a state that cannot be written is kept in memory only. */
     private fun save(transfer: AndroidDownloadTransfer) {
-        check(directory.isDirectory || directory.mkdirs()) { "Cannot create download state directory" }
+        try {
+            write(transfer)
+        } catch (error: IOException) {
+            Log.w("Downloads", "Could not save the state of a download", error)
+        }
+        state.value = state.value + (transfer.item.fileName to transfer)
+    }
+
+    private fun write(transfer: AndroidDownloadTransfer) {
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot create download state directory")
         val file = AtomicFile(recordFile(transfer.item.fileName))
         val output = file.startWrite()
         try {
@@ -75,7 +94,6 @@ internal class AndroidDownloadStore(private val directory: File) {
             file.failWrite(output)
             throw error
         }
-        state.value = state.value + (transfer.item.fileName to transfer)
     }
 
     private fun load(): Map<String, AndroidDownloadTransfer> = directory.listFiles().orEmpty()

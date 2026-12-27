@@ -50,7 +50,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fork-release-${{ github.ref }}
@@ -74,6 +74,7 @@ jobs:
         id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          BUILD_IOS: ${{ inputs.ios }}
         run: |
           xcconfig=iosApp/Configuration/Version.xcconfig
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
@@ -85,6 +86,12 @@ jobs:
           fi
           if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "'${version}' is not a version like 1.2.3 or 1.2.3-beta; the in-app updater could not read it." >&2
+            exit 1
+          fi
+          # Fail now rather than after the builds: the iOS build only accepts the version it was built with.
+          marketing_version="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' "${xcconfig}" | head -n 1)"
+          if [[ "${version}" != "${marketing_version}" && "${BUILD_IOS}" != "false" ]]; then
+            echo "MARKETING_VERSION in ${xcconfig} is ${marketing_version}; set it to ${version} first." >&2
             exit 1
           fi
 
@@ -113,13 +120,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      KEYSTORE_BASE64: ${{ secrets.FORK_RELEASE_KEYSTORE_BASE64 }}
-      STORE_PASSWORD: ${{ secrets.FORK_RELEASE_STORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.FORK_RELEASE_KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.FORK_RELEASE_KEY_PASSWORD }}
-      SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
-      SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
-      EXTRA_PROPERTIES: ${{ secrets.FORK_EXTRA_PROPERTIES }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
 
@@ -132,6 +132,13 @@ jobs:
           sed -i -E "s/^([[:space:]]*CURRENT_PROJECT_VERSION[[:space:]]*=[[:space:]]*)[0-9]+/\1${VERSION_CODE}/" iosApp/Configuration/Version.xcconfig
 
       - name: Check the signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FORK_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.FORK_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FORK_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.FORK_RELEASE_KEY_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
         run: |
           missing=()
           for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD SUPABASE_URL SUPABASE_ANON_KEY; do
@@ -152,6 +159,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Write local.properties
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FORK_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.FORK_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FORK_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.FORK_RELEASE_KEY_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
+          EXTRA_PROPERTIES: ${{ secrets.FORK_EXTRA_PROPERTIES }}
         run: |
           keystore_path="${RUNNER_TEMP}/release.jks"
           printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > "${keystore_path}"
@@ -205,9 +220,6 @@ jobs:
       KOTLIN_DAEMON_JVMARGS: -Xmx2048M
       NUVIO_GRADLE_JVMARGS: -Xmx4608M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M
       NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M
-      SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
-      SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
-      EXTRA_PROPERTIES: ${{ secrets.FORK_EXTRA_PROPERTIES }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
 
@@ -220,6 +232,9 @@ jobs:
           sed -i '' -E "s/^([[:space:]]*CURRENT_PROJECT_VERSION[[:space:]]*=[[:space:]]*)[0-9]+/\1${VERSION_CODE}/" iosApp/Configuration/Version.xcconfig
 
       - name: Check the secrets
+        env:
+          SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
         run: |
           for name in SUPABASE_URL SUPABASE_ANON_KEY; do
             if [[ -z "${!name}" ]]; then
@@ -251,6 +266,10 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
 
       - name: Write local.properties
+        env:
+          SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
+          EXTRA_PROPERTIES: ${{ secrets.FORK_EXTRA_PROPERTIES }}
         run: |
           {
             echo "NUVIO_SUPABASE_URL=${SUPABASE_URL}"
@@ -279,6 +298,8 @@ jobs:
     if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.android.result == 'success' && (needs.ios.result == 'success' || needs.ios.result == 'skipped') }}
     needs: [prepare, android, ios]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}

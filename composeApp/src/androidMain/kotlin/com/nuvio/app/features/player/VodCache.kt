@@ -45,6 +45,7 @@ internal object VodCache {
     private var disabledForSession: Boolean = false
     private var evictor: CountingCacheEvictor? = null
     private var pendingEviction: Job? = null
+    private var session = 0L
     private val bytesReadFromCache = AtomicLong(0L)
     private val writeCounters = VodCacheWriteSink.Counters()
 
@@ -57,8 +58,6 @@ internal object VodCache {
         sizeMb: Int,
     ): DataSource.Factory {
         if (!enabled || !shouldCache(url)) return upstream
-        pendingEviction?.cancel()
-        pendingEviction = null
         evictor?.resetTrimAnchor()
         val appContext = context.applicationContext
         val maxBytes = VodCacheSizing.resolveMaxBytes(
@@ -75,7 +74,15 @@ internal object VodCache {
         return BufferedReadDataSource.Factory(cacheFactory(upstream, cache))
     }
 
-    fun evictCachedSession() {
+    /** For each player that is built, so an earlier one released after it leaves the cache alone. */
+    fun openSession(): Long {
+        pendingEviction?.cancel()
+        pendingEviction = null
+        return ++session
+    }
+
+    fun evictCachedSession(endedSession: Long) {
+        if (endedSession != session) return
         pendingEviction?.cancel()
         pendingEviction = maintenanceScope.launch {
             delay(EVICTION_DELAY_MS)

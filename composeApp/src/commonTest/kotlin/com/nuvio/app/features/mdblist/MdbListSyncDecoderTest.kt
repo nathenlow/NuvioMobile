@@ -40,11 +40,19 @@ class MdbListSyncDecoderTest {
     }
 
     @Test
+    fun `a watched title without an id does not hide the others`() {
+        val page = decodeMdbListWatched("""{"movies":[
+          {"watched_at":"2026-09-01T12:00:00Z","movie":{"ids":{"tmdb":0}}},
+          {"watched_at":"2026-09-01T12:00:00Z","movie":{"ids":{"tmdb":9}}}
+        ]}""")
+        assertEquals(listOf(9L), page.items.map { it.media.ids.tmdb })
+    }
+
+    @Test
     fun `incomplete identity coordinates or dates fail instead of publishing partial history`() {
         val bodies = listOf(
             "{}", "[]", "{broken}",
             """{"movies":[{"watched_at":"today","movie":{"ids":{"tmdb":1}}}]}""",
-            """{"movies":[{"watched_at":"2026-09-01T12:00:00Z","movie":{"ids":{"tmdb":0}}}]}""",
             """{"episodes":[{"watched_at":"2026-09-01T12:00:00Z","episode":{"number":1,"ids":{"tmdb":500},"show":{"ids":{"tmdb":5}}}}]}"""
         )
         bodies.forEach { body -> assertDecodingFails { decodeMdbListWatched(body) } }

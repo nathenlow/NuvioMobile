@@ -4,15 +4,16 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.enabledAddons
-import com.nuvio.app.features.debrid.DirectDebridStreamPreparer
 import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.debrid.DebridStreamPresentation
+import com.nuvio.app.features.debrid.DirectDebridStreamPreparer
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.plugins.PluginRepository
-import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.plugins.PluginsUiState
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.servers.ServerStreams
+import com.nuvio.app.features.usenet.BUILT_IN_USENET_GROUP_ID
 import com.nuvio.app.features.usenet.BuiltInUsenetOrder
 import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.usenet.UsenetRepository
@@ -280,8 +281,13 @@ object StreamsRepository {
             showDirectAutoPlayOverlay = isDirectAutoPlayFlow,
         )
 
+        // A result still being prepared when another title was opened must not land in its list.
+        fun updateRequest(transform: (StreamsUiState) -> StreamsUiState) = _uiState.update { current ->
+            if (current.requestToken == requestToken) transform(current) else current
+        }
+
         val badges = DeferredStreamBadges(scope, streamBadgeRules) { matched ->
-            _uiState.update { current ->
+            updateRequest { current ->
                 val groups = StreamBadgePresentation.merge(current.groups, matched)
                 if (groups === current.groups) current else current.copy(groups = groups)
             }
@@ -312,7 +318,8 @@ object StreamsRepository {
                     selectedPlugins = playerSettings.streamAutoPlaySelectedPlugins,
                     preferredBingeGroup = persistedBingeGroup,
                     preferBingeGroupInSelection = persistedBingeGroup != null,
-                    bingeGroupOnly = bingeGroupOnly,
+                    // Manual mode only ever starts the remembered source.
+                    bingeGroupOnly = bingeGroupOnly || bingeGroupDirectFlow,
                     debridEnabled = debridSettings.canResolvePlayableLinks,
                     activeResolverProviderId = debridSettings.activeResolverProviderId,
                 )
@@ -320,7 +327,7 @@ object StreamsRepository {
             fun settleAutoPlay(evaluation: StreamAutoPlayEvaluation) {
                 if (autoSelectTriggered) return
                 autoSelectTriggered = true
-                _uiState.update { current ->
+                updateRequest { current ->
                     if (evaluation.stream == null) {
                         current.copy(
                             autoPlayStream = null,
@@ -341,7 +348,7 @@ object StreamsRepository {
                 if (!isDirectAutoPlayFlow || autoSelectTriggered) return
 
                 // Try binge group + filename first (most precise), then infoHash
-                if (persistedBingeGroup != null && !timeoutElapsed) {
+                if (persistedBingeGroup != null) {
                     val allStreams = _uiState.value.groups.flatMap { it.streams }
                     // Filename match
                     if (persistedFilename != null) {
@@ -408,7 +415,7 @@ object StreamsRepository {
             }
 
             fun publishAddonGroup(group: AddonStreamGroup) {
-                _uiState.update { current ->
+                updateRequest { current ->
                     val updated = StreamAutoPlaySelector.orderAddonStreams(
                         groups = current.groups.map { currentGroup ->
                             if (currentGroup.addonId == group.addonId) group else currentGroup
@@ -487,7 +494,7 @@ object StreamsRepository {
                             pluginFirstErrorByAddonId[completion.addonId] = completion.error
                         }
 
-                        _uiState.update { current ->
+                        updateRequest { current ->
                             val updated = StreamAutoPlaySelector.orderAddonStreams(
                                 groups = current.groups.map { group ->
                                     if (group.addonId != completion.addonId) {
@@ -528,7 +535,7 @@ object StreamsRepository {
             }
 
             // A search dropped before it finished leaves its remaining sources without a result.
-            _uiState.update { it.withoutPendingGroups() }
+            updateRequest { it.withoutPendingGroups() }
 
             launch {
                 DirectDebridStreamPreparer.prepare(
@@ -540,7 +547,7 @@ object StreamsRepository {
                     playerSettings = playerSettings,
                     installedAddonNames = installedAddonNames,
                 ) { original, prepared ->
-                    _uiState.update { current ->
+                    updateRequest { current ->
                         current.copy(
                             groups = DirectDebridStreamPreparer.replacePreparedStream(
                                 groups = current.groups,
@@ -659,6 +666,8 @@ object StreamsRepository {
                 ).collect { completion ->
                     when (completion) {
                         is StreamLoadCompletion.Addon -> {
+                            // A search shared with the stream screen can include Usenet, which can't be downloaded.
+                            if (completion.group.addonId == BUILT_IN_USENET_GROUP_ID) return@collect
                             val presented = presentStreamGroup(completion.group)
                             groupsById[presented.addonId] = presented
                         }

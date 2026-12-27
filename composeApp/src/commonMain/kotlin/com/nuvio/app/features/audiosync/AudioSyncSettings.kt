@@ -44,10 +44,12 @@ internal object AudioSyncSettings {
         save: (key: String, value: Boolean) -> Unit,
         loadString: (key: String) -> String?,
         saveString: (key: String, value: String) -> Unit,
+        /** The user's choice on the earlier Auto Sync page, used until the switch here is set. */
+        earlierChoice: () -> Boolean? = { null },
     ) {
         this.save = save
         this.saveString = saveString
-        _fallbackEnabled.value = load(FALLBACK_ENABLED) ?: false
+        _fallbackEnabled.value = load(FALLBACK_ENABLED) ?: earlierChoice() ?: false
         _samplingMode.value = loadString(SAMPLING_MODE)
             ?.let { stored -> AudioSamplingMode.entries.firstOrNull { it.name == stored } }
             ?: DEFAULT_SAMPLING_MODE

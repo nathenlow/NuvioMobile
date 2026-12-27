@@ -213,6 +213,7 @@ object LibraryRepository {
         }
 
         activeLibraryProvider()?.let { provider ->
+            pushToServer(localState.snapshot(), delayMs = 0L)
             refreshLibraryProvider(
                 provider = provider,
                 reason = "explicit pull",
@@ -249,6 +250,8 @@ object LibraryRepository {
                     }
                 }
                 pullLibraryDelta(serializedToken, profileId)
+                // What an earlier push did not get through, or what changed while this pull ran.
+                if (isActiveOperation(serializedToken)) pushToServer(localState.snapshot(), delayMs = 0L)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -632,12 +635,12 @@ object LibraryRepository {
     }
 
     private fun pushToServer(
-        snapshot: LibraryLocalSnapshot,
+        scheduledSnapshot: LibraryLocalSnapshot,
         delayMs: Long = pushDebounceMs,
     ) {
-        if (!snapshot.hasPendingPush) return
+        if (!scheduledSnapshot.hasPendingPush) return
         val authState = AuthRepository.state.value
-        val profileId = snapshot.token.profileId
+        val profileId = scheduledSnapshot.token.profileId
         if (authState !is AuthState.Authenticated) {
             log.w { "Skipping library push: auth state is ${authState::class.simpleName} profile=$profileId" }
             return
@@ -649,15 +652,13 @@ object LibraryRepository {
         val pushJob = syncScope.launch(start = CoroutineStart.LAZY) {
             delay(delayMs)
             nuvioSyncMutex.withLock {
-                if (!localState.isCurrent(snapshot)) {
-                    val current = localState.snapshot()
-                    log.d {
-                        "Skipping stale debounced library push scheduled=${snapshot.token} " +
-                            "current=${current.token} scheduledRevision=${snapshot.revision} " +
-                            "currentRevision=${current.revision}"
-                    }
+                // A pull may have changed the library since; the pending changes are still in it.
+                val snapshot = localState.snapshot()
+                if (snapshot.token != scheduledSnapshot.token) {
+                    log.d { "Skipping library push of profile $profileId, which is no longer loaded" }
                     return@withLock
                 }
+                if (!snapshot.hasPendingPush) return@withLock
                 val currentAuthState = AuthRepository.state.value
                 if (currentAuthState !is AuthState.Authenticated || currentAuthState.isAnonymous) {
                     return@withLock
@@ -687,7 +688,7 @@ object LibraryRepository {
         }
         pushJob.invokeOnCompletion { localState.clearPushJob(pushJob) }
 
-        val installResult = localState.installPushJob(snapshot, pushJob)
+        val installResult = localState.installPushJob(scheduledSnapshot, pushJob)
         if (!installResult.installed) {
             pushJob.cancel()
             return

@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import com.nuvio.app.features.streams.redactedForLogs
 import java.io.ByteArrayOutputStream
 import java.io.InterruptedIOException
 import java.util.concurrent.Callable
@@ -60,7 +61,7 @@ internal class HlsParameterSetInitDataSource(
         val rewritten = resultWithin(CHECK_TIMEOUT_MS) {
             HlsParameterSetInit.withParameterSetInit(body.toString(Charsets.UTF_8), baseUri, ::fetchSegmentHead)
         }
-        if (rewritten != null) Log.i(TAG, "Added an SPS/PPS init segment to $baseUri")
+        if (rewritten != null) Log.i(TAG, "Added an SPS/PPS init segment to ${baseUri.redactedForLogs()}")
         val served = rewritten?.toByteArray(Charsets.UTF_8) ?: body
         playlist = served
         return served.size.toLong()
@@ -106,7 +107,7 @@ internal class HlsParameterSetInitDataSource(
             }
             head.toByteArray()
         } catch (e: java.io.IOException) {
-            Log.w(TAG, "Could not read the start of $uri", e)
+            Log.w(TAG, "Could not read the start of ${uri.redactedForLogs()}", e)
             null
         } finally {
             runCatching { source.close() }

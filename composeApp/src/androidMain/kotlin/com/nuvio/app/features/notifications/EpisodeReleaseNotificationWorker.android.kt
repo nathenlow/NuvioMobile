@@ -14,6 +14,8 @@ class EpisodeReleaseNotificationWorker(
 ) : CoroutineWorker(appContext, workerParameters) {
 
     override suspend fun doWork(): Result {
+        // Usually runs without the app's screens, so nothing else has set this up.
+        EpisodeReleaseNotificationPlatform.initialize(applicationContext)
         if (!EpisodeReleaseNotificationPlatform.notificationsAuthorized()) {
             return Result.success()
         }

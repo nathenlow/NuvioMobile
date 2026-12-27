@@ -50,6 +50,9 @@ import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
+/** A refreshed link that played this long worked, so it may be refreshed again when it expires. */
+private const val REFRESHED_LINK_PLAYED_MS = 30_000L
+
 @Composable
 internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     partyPanelWidth: Dp,
@@ -273,6 +276,11 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         if (!active.value || !updatePlaybackSnapshot(snapshot, playbackKey)) return@PlatformPlayerSurface
                         refreshAudioTracksIfChanged()
                         if (!snapshot.isLoading) initialLoadCompleted = true
+                        if (credentialRefreshAttemptedSourceUrl == activeSourceUrl && snapshot.isPlaying &&
+                            snapshot.positionMs - activeInitialPositionMs > REFRESHED_LINK_PLAYED_MS
+                        ) {
+                            credentialRefreshAttemptedSourceUrl = null
+                        }
                         if (snapshot.isPlaying && !snapshot.isLoading) UsenetPlayback.onFirstFrame(activeSourceUrl)
                         if (snapshot.isEnded) {
                             shouldPlay = false
@@ -838,7 +846,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         },
         showSubmitIntroModal = showSubmitIntroModal,
         activeVideoId = activeVideoId,
-        metaUiState = metaUiState,
+        playingMeta = playingMeta,
         displayedPositionMs = displayedPositionMs,
         submitIntroSegmentType = submitIntroSegmentType,
         onSubmitIntroSegmentTypeChanged = { submitIntroSegmentType = it },

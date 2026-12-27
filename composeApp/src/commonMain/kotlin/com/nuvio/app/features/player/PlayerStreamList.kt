@@ -146,7 +146,9 @@ internal fun PlayerStreamList(
                 scrolledToCurrent = true
                 listState.scrollToItem(currentStreamIndex)
             }
+            // A torrent has a link of its own kind, not a saved file's.
             val playingSavedFile = downloadedItem != null &&
+                currentStream?.infoHash.isNullOrBlank() &&
                 currentStream?.url?.let { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) } == true
             val formatStreamSize = rememberStreamSizeLabelFormat()
             CompositionLocalProvider(LocalStreamSizeLabelFormat provides formatStreamSize) {

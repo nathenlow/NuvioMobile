@@ -100,10 +100,8 @@ internal fun SiloSignInSheet(
 
     NuvioModalBottomSheet(
         onDismissRequest = {
-            if (!state.busy) {
-                flow.close()
-                onDismiss()
-            }
+            flow.close()
+            onDismiss()
         },
         sheetState = sheetState,
     ) {

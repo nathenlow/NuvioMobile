@@ -227,8 +227,6 @@ fun LibraryScreen(
     LaunchedEffect(sourceMode == LibraryViewMode.History) {
         if (sourceMode == LibraryViewMode.History) {
             WatchHistoryRepository.loadCachedArtwork()
-            // Loads the full server history, so removing a title also removes it from the account.
-            WatchHistoryRepository.refresh()
         }
     }
     LaunchedEffect(historyShown) {
@@ -490,7 +488,6 @@ fun LibraryScreen(
                                                     val profileId = ProfileRepository.activeProfileId
                                                     WatchedRepository.forceSnapshotRefreshFromServer(profileId)
                                                     WatchProgressRepository.forceSnapshotRefreshFromServer(profileId)
-                                                    WatchHistoryRepository.refresh()
                                                 } finally {
                                                     historyRefreshing = false
                                                 }

@@ -128,6 +128,7 @@ object WatchedRepository {
     private const val watchedItemsDeltaPageSize = 900
     private const val watchedDeltaOperationUpsert = "upsert"
     private const val watchedDeltaOperationDelete = "delete"
+    private const val unsentChangesChunkSize = 200
     private const val watchedDiagnosticSampleLimit = 10
 
     private val accountScopeLock = SynchronizedObject()
@@ -152,6 +153,10 @@ object WatchedRepository {
         private set
     private var sourceGeneration: Long = 0L
     private val itemsStore = WatchedItemsStore()
+    // Both are only touched inside the items store's lock.
+    private var itemsProfileId: Int = 1
+    private val pendingNuvioDeletes = mutableMapOf<String, WatchedItem>()
+    private val persistLock = SynchronizedObject()
     private var nuvioFullyWatchedSeriesKeys: Set<String> = emptySet()
     private var providerFullyWatchedSeriesKeys: MutableMap<TrackingProviderId, Set<String>> = mutableMapOf()
     private var expandedSiblingKeys: Set<String> = emptySet()
@@ -212,6 +217,7 @@ object WatchedRepository {
             providerItems.clear()
             dirtyNuvioKeys.clear()
             dirtyProviderKeys.clear()
+            pendingNuvioDeletes.clear()
         }
         nuvioFullyWatchedSeriesKeys = emptySet()
         providerFullyWatchedSeriesKeys.clear()
@@ -241,62 +247,56 @@ object WatchedRepository {
     }
 
     private fun loadFromDisk(profileId: Int, preloaded: StoredWatchedPayload? = null) {
-        currentProfileId = profileId
-        profileGeneration += 1L
-        activeSource = WatchProgressSource.NUVIO_SYNC
-        sourceGeneration += 1L
-        hasLoaded = true
+        val storedPayload = preloaded ?: readStoredPayload(profileId) ?: StoredWatchedPayload()
+        val restoredItems = storedPayload.items
+            .map(WatchedItem::normalizedMarkedAt)
+            .associateBy { watchedItemKey(it.type, it.id, it.season, it.episode) }
+        val restoredProviderPayloads = storedPayload.providerPayloads.mapNotNull { (storageId, providerPayload) ->
+            TrackingProviderId.fromStorage(storageId)?.let { providerId -> providerId to providerPayload }
+        }.toMap()
+        // One step, so that a save running meanwhile never mixes two profiles.
         itemsStore.update { nuvioItems, providerItems, dirtyNuvioKeys, dirtyProviderKeys ->
+            itemsProfileId = profileId
+            currentProfileId = profileId
+            profileGeneration += 1L
+            activeSource = WatchProgressSource.NUVIO_SYNC
+            sourceGeneration += 1L
+            hasLoaded = true
+
             nuvioItems.clear()
             providerItems.clear()
             dirtyNuvioKeys.clear()
             dirtyProviderKeys.clear()
-        }
-        nuvioFullyWatchedSeriesKeys = emptySet()
-        providerFullyWatchedSeriesKeys.clear()
-        expandedSiblingKeys = emptySet()
-        providerExtraWatchedKeys.clear()
-        nuvioHasLoaded = true
-        loadedProviders.clear()
-        nuvioHasLoadedRemote = false
-        providersLoadedFromRemote.clear()
+            pendingNuvioDeletes.clear()
+            providerFullyWatchedSeriesKeys.clear()
+            providerExtraWatchedKeys.clear()
+            loadedProviders.clear()
+            providersLoadedFromRemote.clear()
+            nuvioHasLoaded = true
+            nuvioHasLoadedRemote = false
 
-        val storedPayload = preloaded ?: readStoredPayload(profileId)
-        if (storedPayload != null) {
             lastSuccessfulPushEpochMs = storedPayload.lastSuccessfulPushEpochMs
             deltaCursorEventId = storedPayload.deltaCursorEventId
             deltaInitialized = storedPayload.deltaInitialized
-            val restoredItems = storedPayload.items
-                .map(WatchedItem::normalizedMarkedAt)
-                .associateBy { watchedItemKey(it.type, it.id, it.season, it.episode) }
-            val restoredProviderPayloads = storedPayload.providerPayloads.mapNotNull { (storageId, providerPayload) ->
-                TrackingProviderId.fromStorage(storageId)?.let { providerId -> providerId to providerPayload }
-            }.toMap()
-            itemsStore.update { nuvioItems, providerItems, dirtyNuvioKeys, dirtyProviderKeys ->
-                nuvioItems.putAll(restoredItems)
-                dirtyNuvioKeys += storedPayload.dirtyWatchedKeys.filter { key -> key in restoredItems }
-                restoredProviderPayloads.forEach { (providerId, providerPayload) ->
-                    val providerItemsByKey = (providerPayload.items + expandProviderWatchedItems(providerPayload.itemGroups))
-                        .map(WatchedItem::normalizedMarkedAt)
-                        .associateBy { watchedItemKey(it.type, it.id, it.season, it.episode) }
-                    providerItems[providerId] = providerItemsByKey.toMutableMap()
-                    dirtyProviderKeys[providerId] = providerPayload.dirtyWatchedKeys
-                        .filterTo(mutableSetOf()) { key -> key in providerItemsByKey }
-                }
-            }
             nuvioFullyWatchedSeriesKeys = storedPayload.fullyWatchedSeriesKeys
             expandedSiblingKeys = storedPayload.expandedSiblingKeys
+            nuvioItems.putAll(restoredItems)
+            dirtyNuvioKeys += storedPayload.dirtyWatchedKeys.filter { key -> key in restoredItems }
+            storedPayload.pendingDeletes.forEach { item ->
+                pendingNuvioDeletes[watchedItemKey(item.type, item.id, item.season, item.episode)] = item
+            }
             restoredProviderPayloads.forEach { (providerId, providerPayload) ->
+                val providerItemsByKey = (providerPayload.items + expandProviderWatchedItems(providerPayload.itemGroups))
+                    .map(WatchedItem::normalizedMarkedAt)
+                    .associateBy { watchedItemKey(it.type, it.id, it.season, it.episode) }
+                providerItems[providerId] = providerItemsByKey.toMutableMap()
+                dirtyProviderKeys[providerId] = providerPayload.dirtyWatchedKeys
+                    .filterTo(mutableSetOf()) { key -> key in providerItemsByKey }
                 providerFullyWatchedSeriesKeys[providerId] = providerPayload.fullyWatchedSeriesKeys
                 providerExtraWatchedKeys[providerId] =
                     providerPayload.extraWatchedKeys + expandExtraWatchedKeys(providerPayload.extraWatchedKeyGroups)
             }
             loadedProviders += restoredProviderPayloads.keys
-        } else {
-            lastSuccessfulPushEpochMs = 0L
-            deltaCursorEventId = 0L
-            deltaInitialized = false
-            nuvioFullyWatchedSeriesKeys = emptySet()
         }
 
         publish()
@@ -424,16 +424,21 @@ object WatchedRepository {
                     profileId = profileId,
                     resetDeltaState = true,
                 )
-            } ?: if (forceSnapshot) {
-                refreshNuvioSnapshot(
-                    operation = operation,
-                    profileId = profileId,
-                )
-            } else {
-                pullSupabaseDeltaFromServer(
-                    operation = operation,
-                    profileId = profileId,
-                )
+            } ?: run {
+                val refreshed = if (forceSnapshot) {
+                    refreshNuvioSnapshot(
+                        operation = operation,
+                        profileId = profileId,
+                    )
+                } else {
+                    pullSupabaseDeltaFromServer(
+                        operation = operation,
+                        profileId = profileId,
+                    )
+                }
+                // After the pull, which drops what a newer change from elsewhere replaced.
+                if (refreshed) sendUnsentNuvioChanges(operation, profileId)
+                refreshed
             }
         } catch (error: CancellationException) {
             throw error
@@ -441,6 +446,48 @@ object WatchedRepository {
             log.e(error) { "Failed to refresh watched items from $effectiveSource" }
             false
         }
+    }
+
+    /** Whether the server still lists an item that was removed here since. Runs in the store's lock. */
+    private fun isPendingNuvioDelete(serverItem: WatchedItem): Boolean {
+        val key = watchedItemKey(serverItem.type, serverItem.id, serverItem.season, serverItem.episode)
+        val removed = pendingNuvioDeletes[key] ?: return false
+        if (serverItem.normalizedMarkedAt().markedAtEpochMs <= removed.markedAtEpochMs) return true
+        pendingNuvioDeletes.remove(key)
+        return false
+    }
+
+    /** Sends the marks and removals that failed to reach Nuvio Sync when they were made. */
+    private suspend fun sendUnsentNuvioChanges(operation: WatchedRefreshOperation, profileId: Int) {
+        val (marks, deletes) = itemsStore.read { nuvioItems, _, dirtyNuvioKeys, _ ->
+            dirtyNuvioKeys.mapNotNull(nuvioItems::get).filterNot(ServerWatched::isServerItem) to
+                pendingNuvioDeletes.values.toList()
+        }
+        try {
+            for (chunk in deletes.chunked(unsentChangesChunkSize)) {
+                if (!isActiveOperation(operation)) return
+                syncAdapter.delete(profileId = profileId, items = chunk)
+                acknowledgeDeletes(profileId, operation.profileGeneration, chunk)
+            }
+            for (chunk in marks.chunked(unsentChangesChunkSize)) {
+                if (!isActiveOperation(operation)) return
+                syncAdapter.push(profileId = profileId, items = chunk)
+                recordSuccessfulPush(profileId, operation.profileGeneration, chunk)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            log.w(error) { "Unsent watched changes still can't be sent" }
+        }
+    }
+
+    private fun acknowledgeDeletes(profileId: Int, operationGeneration: Long, items: Collection<WatchedItem>) {
+        if (profileId != currentProfileId || operationGeneration != profileGeneration) return
+        val changed = itemsStore.update { _, _, _, _ ->
+            val sent = items.toSet()
+            pendingNuvioDeletes.values.removeAll { it in sent }
+        }
+        if (changed) persist()
     }
 
     private suspend fun refreshNuvioSnapshot(
@@ -504,6 +551,8 @@ object WatchedRepository {
             return false
         }
         itemsStore.update { nuvioItems, providerItems, dirtyNuvioKeys, dirtyProviderKeys ->
+            val wantedServerItems =
+                if (source.providerId == null) serverItems.filterNot(::isPendingNuvioDelete) else serverItems
             val items = source.providerId
                 ?.let { providerId -> providerItems[providerId]?.values.orEmpty() }
                 ?: nuvioItems.values
@@ -511,7 +560,7 @@ object WatchedRepository {
                 ?.let { providerId -> dirtyProviderKeys.getOrPut(providerId, ::mutableSetOf) }
                 ?: dirtyNuvioKeys
             val merged = mergeWatchedSnapshot(
-                serverItems = serverItems,
+                serverItems = wantedServerItems,
                 localItems = items.toList(),
                 dirtyKeys = dirtyKeys,
                 acknowledgeDirtyByPresence = source.providerId != null,
@@ -646,6 +695,7 @@ object WatchedRepository {
                         episode = event.episode,
                         markedAtEpochMs = normalizeWatchedMarkedAtEpochMs(event.watchedAt),
                     )
+                    if (isPendingNuvioDelete(remoteItem)) return@forEach
                     val localItem = targetItems[key]?.normalizedMarkedAt()
                     if (
                         key in dirtyKeys &&
@@ -662,6 +712,7 @@ object WatchedRepository {
                 }
                 watchedDeltaOperationDelete -> {
                     deleteCount += 1
+                    pendingNuvioDeletes.remove(key)
                     val matchingKey = if (key in targetItems) {
                         key
                     } else {
@@ -825,6 +876,7 @@ object WatchedRepository {
                 val key = watchedItemKey(watchedItem.type, watchedItem.id, watchedItem.season, watchedItem.episode)
                 targetItems[key] = watchedItem
                 dirtyKeys += key
+                if (source.providerId == null) pendingNuvioDeletes.remove(key)
             }
         }
         publish()
@@ -934,9 +986,14 @@ object WatchedRepository {
             removed to extraKeysChanged
         }
         if (removedItems.isNotEmpty()) {
+            val pendingDeletes = if (syncRemote && source.providerId == null && isSignedIn()) {
+                notePendingDeletes(removedItems)
+            } else {
+                emptyList()
+            }
             publish()
             persist()
-            if (syncRemote) pushDeleteToServer(items = removedItems, source = source)
+            if (syncRemote) pushDeleteToServer(items = removedItems, source = source, pendingDeletes = pendingDeletes)
         } else if (source.providerId != null) {
             if (removedExtraKeys) {
                 publish()
@@ -944,6 +1001,20 @@ object WatchedRepository {
             }
             if (syncRemote) pushDeleteToServer(items = items.toList(), source = source)
         }
+    }
+
+    private fun isSignedIn(): Boolean =
+        (AuthRepository.state.value as? AuthState.Authenticated)?.isAnonymous == false
+
+    private fun notePendingDeletes(items: Collection<WatchedItem>): List<WatchedItem> {
+        val removedAt = WatchedClock.nowEpochMs()
+        val deletes = items.filterNot(ServerWatched::isServerItem).map { it.copy(markedAtEpochMs = removedAt) }
+        itemsStore.update { _, _, _, _ ->
+            deletes.forEach { item ->
+                pendingNuvioDeletes[watchedItemKey(item.type, item.id, item.season, item.episode)] = item
+            }
+        }
+        return deletes
     }
 
     fun isWatched(
@@ -1130,8 +1201,10 @@ object WatchedRepository {
     private fun pushDeleteToServer(
         items: Collection<WatchedItem>,
         source: WatchProgressSource,
+        pendingDeletes: List<WatchedItem> = emptyList(),
     ) {
         val profileId = currentProfileId
+        val operationGeneration = profileGeneration
         ServerWatched.mirror(items, played = false)
         accountScopeSnapshot().launch {
             runCatching {
@@ -1140,6 +1213,7 @@ object WatchedRepository {
                     profileId = profileId,
                     items = items,
                     source = source,
+                    onNuvioDeleted = { acknowledgeDeletes(profileId, operationGeneration, pendingDeletes) },
                 )
             }.onFailure { e ->
                 log.e(e) { "Failed to push watched item delete" }
@@ -1253,8 +1327,8 @@ object WatchedRepository {
         extraKeysObserverJob = null
     }
 
-    private fun persist() {
-        val storedPayload = itemsStore.read { nuvioItems, providerItems, dirtyNuvioKeys, dirtyProviderKeys ->
+    private fun persist() = synchronized(persistLock) {
+        val (profileId, storedPayload) = itemsStore.read { nuvioItems, providerItems, dirtyNuvioKeys, dirtyProviderKeys ->
             val providerIds = buildSet {
                 addAll(providerItems.keys)
                 addAll(dirtyProviderKeys.keys)
@@ -1262,7 +1336,7 @@ object WatchedRepository {
                 addAll(providerExtraWatchedKeys.keys)
                 addAll(loadedProviders)
             }
-            StoredWatchedPayload(
+            itemsProfileId to StoredWatchedPayload(
                 items = nuvioItems.values
                     .map(WatchedItem::normalizedMarkedAt)
                     .sortedByDescending { it.markedAtEpochMs },
@@ -1272,6 +1346,7 @@ object WatchedRepository {
                 deltaCursorEventId = deltaCursorEventId,
                 deltaInitialized = deltaInitialized,
                 dirtyWatchedKeys = dirtyNuvioKeys.toSet(),
+                pendingDeletes = pendingNuvioDeletes.values.toList(),
                 providerPayloads = providerIds.associate { providerId ->
                     val items = providerItems[providerId]
                         .orEmpty()
@@ -1289,7 +1364,7 @@ object WatchedRepository {
             )
         }
         WatchedStorage.savePayload(
-            currentProfileId,
+            profileId,
             json.encodeToString(storedPayload),
         )
     }
@@ -1371,6 +1446,7 @@ object WatchedRepository {
         profileId: Int,
         items: Collection<WatchedItem>,
         source: WatchProgressSource,
+        onNuvioDeleted: () -> Unit,
     ) {
         val (serverItems, items) = items.partition(ServerWatched::isServerItem)
         ServerWatched.apply(serverItems, played = false)
@@ -1378,6 +1454,7 @@ object WatchedRepository {
         if (source.providerId == null) {
             try {
                 syncAdapter.delete(profileId = profileId, items = items)
+                onNuvioDeleted()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {

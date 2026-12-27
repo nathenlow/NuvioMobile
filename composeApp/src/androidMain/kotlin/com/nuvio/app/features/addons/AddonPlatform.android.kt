@@ -7,28 +7,32 @@ import com.nuvio.app.core.diagnostics.SentryNetworkBreadcrumbInterceptor
 import com.nuvio.app.core.network.API_RESPONSE_MAX_BYTES
 import com.nuvio.app.core.network.IPv4FirstDns
 import com.nuvio.app.core.network.NetworkErrorInterceptor
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.Proxy
+import java.util.concurrent.TimeUnit
+import kotlin.text.Charsets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import java.io.IOException
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.network_empty_response_body
 import nuvio.composeapp.generated.resources.network_request_failed_http
-import org.jetbrains.compose.resources.getString
 import okhttp3.Cache
-import okhttp3.ResponseBody
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.net.Proxy
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.InputStream
-import kotlin.text.Charsets
-import java.util.concurrent.TimeUnit
+import okhttp3.Response
+import okhttp3.ResponseBody
+import org.jetbrains.compose.resources.getString
 
 actual object AddonStorage {
     private const val preferencesName = "nuvio_addons"
@@ -109,6 +113,10 @@ private fun buildAddonHttpClient(cache: Cache? = null): OkHttpClient =
         .connectTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
+        // The limits above restart with every byte; this one ends a server that only trickles.
+        .callTimeout(120, TimeUnit.SECONDS)
+        // One addon host can serve many searches at once, which OkHttp would otherwise do five at a time.
+        .dispatcher(Dispatcher().apply { maxRequests = 256; maxRequestsPerHost = 256 })
         .followRedirects(true)
         .followSslRedirects(true)
         .addInterceptor { chain ->
@@ -193,6 +201,20 @@ private fun readResponseBodyLimited(body: ResponseBody?, maxBytes: Int): String 
 private fun readResponseBody(body: ResponseBody?): String =
     readResponseBodyLimited(body, API_RESPONSE_MAX_BYTES)
 
+/** Runs the call and [read]s its answer; cancelling the coroutine ends the connection at once, body included. */
+private suspend fun <T> Call.awaitResponse(read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            continuation.resumeWith(Result.failure(e))
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            continuation.resumeWith(runCatching { response.use(read) })
+        }
+    })
+}
+
 private suspend fun executeTextRequest(
     method: String,
     url: String,
@@ -216,7 +238,7 @@ private suspend fun executeTextRequest(
         builder.method(normalizedMethod, null)
     }.build()
 
-    AddonHttpClientProvider.get().newCall(request).execute().use { response ->
+    AddonHttpClientProvider.get().newCall(request).awaitResponse { response ->
         val payload = readResponseBody(response.body)
         if (!response.isSuccessful) {
             error(runBlocking { getString(Res.string.network_request_failed_http, response.code) })
@@ -308,13 +330,8 @@ actual suspend fun httpRequestRaw(
         }
 
         val call = client.newCall(request)
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) {
-                call.cancel()
-            }
-        }
         try {
-            call.execute().use { response ->
+            call.awaitResponse { response ->
                 val contentType = response.body?.contentType()
                 val readResult = response.body?.byteStream()?.use { stream ->
                     readAtMostBytes(stream, maxResponseBodyBytes.coerceAtLeast(0))
@@ -338,7 +355,5 @@ actual suspend fun httpRequestRaw(
         } catch (error: IOException) {
             if (call.isCanceled()) throw CancellationException("Cancelled HTTP request", error)
             throw error
-        } finally {
-            cancelHandle?.dispose()
         }
     }

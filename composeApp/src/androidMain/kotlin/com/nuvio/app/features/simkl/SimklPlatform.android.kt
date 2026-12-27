@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.nuvio.app.core.storage.ProfileScopedKey
+import com.nuvio.app.core.storage.isPermanentDecryptFailure
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -71,7 +72,9 @@ internal actual object SimklAuthStorage {
         val scopedKey = ProfileScopedKey.of(key)
         val stored = preferences?.getString(scopedKey, null) ?: return null
         return runCatching { decrypt(stored) }
-            .onFailure { preferences?.edit()?.remove(scopedKey)?.apply() }
+            .onFailure { error ->
+                if (error.isPermanentDecryptFailure()) preferences?.edit()?.remove(scopedKey)?.apply()
+            }
             .getOrNull()
     }
 

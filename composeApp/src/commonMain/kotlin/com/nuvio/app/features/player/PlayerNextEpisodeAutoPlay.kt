@@ -33,7 +33,9 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
         isShortPlaceholderDuration(playbackSnapshot.durationMs)
     ) return false
     // Preload: trigger source fetch before the button appears
-    if (playerSettingsUiState.preloadNextEpisodeSources && !nextEpisodePreloadTriggered && nextEpisodeInfo != null && !isNetworkOffline()) {
+    if (playerSettingsUiState.preloadNextEpisodeSources && nextEpisodeInfo != null &&
+        preloadedNextEpisodeId != nextEpisodeInfo?.videoId && !isNetworkOffline()
+    ) {
         val preloadLeadMs = maxOf(playerSettingsUiState.streamAutoPlayTimeoutSeconds.toLong() * 1_000L, 10_000L)
             .coerceAtMost(30_000L)
         val shouldPreloadByCard = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
@@ -69,6 +71,7 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
 internal fun PlayerScreenRuntime.cancelNextEpisodeAutoPlay() {
     nextEpisodeAutoPlayJob?.cancel()
     nextEpisodeAutoPlayJob = null
+    if (sourceSwitchIsAutoPlay) sourceSwitchJob?.cancel()
     nextEpisodeAutoPlayAutomatic = false
     nextEpisodeAutoPlaySearching = false
     nextEpisodeAutoPlaySourceName = null
@@ -172,7 +175,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             return@launch
         }
 
-        PlayerStreamsRepository.loadEpisodeStreams(
+        PlayerStreamsRepository.loadNextEpisodeStreams(
             type = type,
             parentMetaId = parentMetaId,
             videoId = nextVideo.id,
@@ -277,7 +280,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         }
 
         val innerJob = launch {
-            PlayerStreamsRepository.episodeStreamsState.collectLatest { state ->
+            PlayerStreamsRepository.nextEpisodeStreamsState.collectLatest { state ->
                 if (state.groups.isEmpty() && state.isAnyLoading) return@collectLatest
 
                 val allStreams = orderedStreams(state.groups)
@@ -320,7 +323,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                 timeoutElapsed = true
                 holdForWatchedAddon = false
                 if (!autoSelectTriggered) {
-                    tryFinalSelect(PlayerStreamsRepository.episodeStreamsState.value.groups)?.let(::selectStream)
+                    tryFinalSelect(PlayerStreamsRepository.nextEpisodeStreamsState.value.groups)?.let(::selectStream)
                 }
             }
             innerJob.cancel()
@@ -330,12 +333,12 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         } else {
             timeoutElapsed = true
             if (!autoSelectTriggered && !holdForWatchedAddon) {
-                tryFinalSelect(PlayerStreamsRepository.episodeStreamsState.value.groups)?.let(::selectStream)
+                tryFinalSelect(PlayerStreamsRepository.nextEpisodeStreamsState.value.groups)?.let(::selectStream)
             }
             val completed = withTimeoutOrNull(NEXT_EPISODE_HARD_TIMEOUT_MS) { autoSelectSettled.await() }
             innerJob.cancel()
             if (completed == null && !autoSelectTriggered) {
-                selectedStream = tryFinalSelect(PlayerStreamsRepository.episodeStreamsState.value.groups)
+                selectedStream = tryFinalSelect(PlayerStreamsRepository.nextEpisodeStreamsState.value.groups)
                 finishWithoutSelection()
             }
         }
@@ -361,7 +364,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                 },
                 nextCandidate = { failed, triedKeys ->
                     nextSourceFallbackCandidate(
-                        streams = orderedStreams(PlayerStreamsRepository.episodeStreamsState.value.groups),
+                        streams = orderedStreams(PlayerStreamsRepository.nextEpisodeStreamsState.value.groups),
                         settings = settings,
                         triedKeys = triedKeys,
                         failedAddonId = failed.addonId,
@@ -372,7 +375,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         }
         resolveRun?.failure?.let { result ->
             result.toastMessage()?.let { NuvioToastController.show(it) }
-            PlayerStreamsRepository.loadEpisodeStreams(
+            PlayerStreamsRepository.loadNextEpisodeStreams(
                 type = type,
                 parentMetaId = parentMetaId,
                 videoId = nextVideo.id,
@@ -401,17 +404,17 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
 }
 
 internal fun PlayerScreenRuntime.preloadNextEpisodeSources() {
-    if (nextEpisodePreloadTriggered) return
     val nextEp = nextEpisodeInfo ?: return
+    if (preloadedNextEpisodeId == nextEp.videoId) return
     if (nextEp.hasAired != true) return
     val type = contentType ?: return
     // Offline: preloading streams is a network search; retry once connectivity returns.
     if (isNetworkOffline()) return
 
-    nextEpisodePreloadTriggered = true
+    preloadedNextEpisodeId = nextEp.videoId
     nextEpisodePreloadJob?.cancel()
     nextEpisodePreloadJob = scope.launch {
-        PlayerStreamsRepository.loadEpisodeStreams(
+        PlayerStreamsRepository.loadNextEpisodeStreams(
             type = type,
             parentMetaId = parentMetaId,
             videoId = nextEp.videoId,
@@ -424,5 +427,5 @@ internal fun PlayerScreenRuntime.preloadNextEpisodeSources() {
 internal fun PlayerScreenRuntime.cancelNextEpisodePreload() {
     nextEpisodePreloadJob?.cancel()
     nextEpisodePreloadJob = null
-    nextEpisodePreloadTriggered = false
+    preloadedNextEpisodeId = null
 }

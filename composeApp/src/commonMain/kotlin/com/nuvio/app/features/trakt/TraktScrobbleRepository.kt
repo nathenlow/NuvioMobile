@@ -14,13 +14,14 @@ import com.nuvio.app.features.tracking.TrackingScrobbleAction
 import com.nuvio.app.features.tracking.TrackingScrobbleEvent
 import com.nuvio.app.features.tracking.TrackingScrobbler
 import com.nuvio.app.features.tracking.TrackingSeekScrobblePolicy
+import com.nuvio.app.features.watched.WatchedItem
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlin.math.abs
 
 private const val BASE_URL = "https://api.trakt.tv"
 
@@ -82,7 +83,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         TrackingSeekScrobblePolicy.STOP_AND_RESTART
     internal var authorizedHeaders: suspend () -> Map<String, String>? = { TraktAuthRepository.authorizedHeaders() }
     internal var http = TraktWriteHttp { method, url, headers, body ->
-        httpRequestRaw(method = method, url = url, body = body, headers = headers)
+        TraktWriteGate.shared.send { httpRequestRaw(method = method, url = url, body = body, headers = headers) }
     }
 
     private data class ScrobbleStamp(
@@ -145,15 +146,44 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
             return
         }
         val item = buildItem(event.media) ?: return
-        val written = sendScrobble(
+        val result = sendScrobble(
             profileId = profileId,
             action = action.wireValue,
             item = item,
             progressPercent = event.progressPercent.toFloat(),
         )
-        if (completesPlayback && written && event.playbackId != 0L) {
+        if (!completesPlayback) return
+        if (result == SendResult.TRY_LATER) {
+            event.media.toWatchedItem(TraktPlatformClock.nowEpochMs())?.let { watched ->
+                TraktHistoryOutbox.queue(profileId, listOf(watched), remove = false)
+            }
+        }
+        if (result != SendResult.SKIPPED && event.playbackId != 0L) {
             lastCompletedPlaybackId = event.playbackId
         }
+    }
+
+    private enum class SendResult { SENT, SKIPPED, TRY_LATER }
+
+    /** The finished playback as a watched mark, for when it can't be reported as it ends. */
+    private fun TrackingMediaReference.toWatchedItem(watchedAtEpochMs: Long): WatchedItem? {
+        val episodeInput = toTraktEpisodeMappingInput()
+        if (kind != TrackingMediaKind.MOVIE && episodeInput == null) return null
+        val id = episodeInput?.contentId
+            ?: ids.imdb?.takeIf(String::isNotBlank)
+            ?: ids.tmdb?.let { "tmdb:$it" }
+            ?: ids.trakt?.let { "trakt:$it" }
+            ?: return null
+        return WatchedItem(
+            id = id,
+            type = episodeInput?.contentType ?: "movie",
+            name = title.orEmpty(),
+            releaseInfo = year?.toString(),
+            season = episodeInput?.season,
+            episode = episodeInput?.episode,
+            videoId = episodeInput?.videoId,
+            markedAtEpochMs = watchedAtEpochMs,
+        )
     }
 
     suspend fun scrobbleStart(profileId: Int, item: TraktScrobbleItem, progressPercent: Float) {
@@ -259,12 +289,15 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         action: String,
         item: TraktScrobbleItem,
         progressPercent: Float,
-    ): Boolean {
-        if (ProfileRepository.activeProfileId != profileId) return false
-        val headers = authorizedHeaders() ?: return false
-        if (ProfileRepository.activeProfileId != profileId) return false
+    ): SendResult {
+        if (ProfileRepository.activeProfileId != profileId) return SendResult.SKIPPED
+        val headers = authorizedHeaders()
+        if (ProfileRepository.activeProfileId != profileId) return SendResult.SKIPPED
+        if (headers == null) {
+            return if (TraktAuthRepository.isAuthenticated.value) SendResult.TRY_LATER else SendResult.SKIPPED
+        }
         val clampedProgress = progressPercent.coerceIn(0f, 100f)
-        if (shouldSkip(profileId, action, item.itemKey, clampedProgress)) return false
+        if (shouldSkip(profileId, action, item.itemKey, clampedProgress)) return SendResult.SKIPPED
 
         val url = "$BASE_URL/scrobble/$action"
         val requestBody = json.encodeToString(buildRequestBody(item, clampedProgress))
@@ -308,7 +341,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
                     delay(retryDelayMs * attempt)
                     continue
                 }
-                return false
+                return SendResult.TRY_LATER
             }
 
             log.d {
@@ -350,10 +383,10 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
             log.w {
                 "Failed Trakt scrobble $action: HTTP ${response.status} ${response.statusText.ifBlank { "<no-status-text>" }}"
             }
-            return false
+            return if (response.isTemporaryTraktFailure()) SendResult.TRY_LATER else SendResult.SKIPPED
         }
 
-        if (!wasSent) return false
+        if (!wasSent) return SendResult.TRY_LATER
 
         lastScrobbleStamp = ScrobbleStamp(
             profileId = profileId,
@@ -363,14 +396,14 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
             timestampMs = TraktPlatformClock.nowEpochMs(),
         )
 
-        if (action == "stop") {
+        if (action == "stop" && ProfileRepository.activeProfileId == profileId) {
             runCatching { commitStop(item, resultAction, clampedProgress) }
                 .onFailure { error ->
                     if (error is CancellationException) throw error
                     log.w { "Failed to commit Trakt scrobble stop: ${error.message}" }
                 }
         }
-        return true
+        return SendResult.SENT
     }
 
     private suspend fun commitStop(item: TraktScrobbleItem, resultAction: String?, progress: Float) {

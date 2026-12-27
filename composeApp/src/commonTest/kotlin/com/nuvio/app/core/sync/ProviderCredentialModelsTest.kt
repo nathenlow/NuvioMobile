@@ -127,6 +127,30 @@ class ProviderCredentialModelsTest {
         assertEquals("", local.mergeRemote(remote).values.single().value)
     }
 
+    @Test
+    fun `an unsent key survives a download and later ones are taken over`() {
+        val local = credentialSnapshot(TmdbSettings(apiKey = "new"))
+        val rows = listOf(SupabaseProviderCredential("tmdb", buildJsonObject { put("api_key", "old") }))
+        val marker = CredentialSyncMarker("user", pulled = true, unsent = setOf(ProviderCredentialIds.TMDB))
+
+        val merged = local.mergeRemote(rows, marker.keptOver(rows, local))
+
+        assertEquals("new", merged.values.single { it.provider == ProviderCredentialIds.TMDB }.value)
+        assertEquals(emptySet(), marker.copy(unsent = emptySet()).keptOver(rows, local))
+        assertEquals(CredentialSyncMarker("other"), marker.forUser("other"))
+    }
+
+    @Test
+    fun `keys entered before the first download are kept only where the account has none`() {
+        val local = credentialSnapshot(TmdbSettings(apiKey = "local"))
+        val marker = CredentialSyncMarker("user")
+
+        assertEquals(setOf(ProviderCredentialIds.TMDB), marker.keptOver(emptyList(), local))
+        val rows = listOf(SupabaseProviderCredential("TMDB", buildJsonObject { put("api_key", "account") }))
+        assertEquals(emptySet(), marker.keptOver(rows, local))
+        assertEquals(setOf(ProviderCredentialIds.TMDB), local.changedSince(credentialSnapshot(TmdbSettings())))
+    }
+
     private fun credentialSnapshot(tmdb: TmdbSettings) = ProviderCredentialSync.buildSnapshot(
         profileId = 1,
         debrid = DebridSettings(),

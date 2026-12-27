@@ -1,5 +1,7 @@
 package com.nuvio.app.features.debrid
 
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import com.nuvio.app.features.streams.StreamClientResolve
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.CancellationException
@@ -295,7 +297,7 @@ internal fun premiumizeDeviceAuthorizationFromResponse(
         friendlyVerificationUrl = data.verificationUriComplete?.takeIf { it.isNotBlank() }
             ?: verificationUrl,
         intervalSeconds = data.interval?.coerceAtLeast(1) ?: 5,
-        expiresAt = data.expiresIn?.takeIf { it > 0 }?.let { "${it}s" },
+        expiresAt = data.expiresIn?.takeIf { it > 0 }?.let { (Clock.System.now() + it.seconds).toString() },
     )
 }
 

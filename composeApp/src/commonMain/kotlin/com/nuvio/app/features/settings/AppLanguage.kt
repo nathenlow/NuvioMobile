@@ -82,5 +82,23 @@ enum class AppLanguage(
     companion object {
         fun fromCode(code: String?): AppLanguage =
             entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: DEVICE
+
+        /** The app language for one of the system's language tags, such as "de-AT" or "zh-Hant-TW". */
+        fun fromSystemTag(tag: String?): AppLanguage {
+            val parts = tag.orEmpty().replace('_', '-').split('-').filter { it.isNotBlank() }
+            val language = when (val first = parts.firstOrNull()?.lowercase()) {
+                null -> return DEVICE
+                "iw" -> HEBREW.code
+                "in" -> INDONESIAN.code
+                "no", "nn" -> NORWEGIAN.code
+                else -> first
+            }
+            val rest = parts.drop(1).map { it.lowercase() }
+            return when {
+                language == "zh" && rest.any { it in setOf("hant", "tw", "hk", "mo") } && "hans" !in rest -> CHINESE_TRADITIONAL
+                language == "pt" && "br" in rest -> PORTUGUESE_BRAZIL
+                else -> fromCode(language)
+            }
+        }
     }
 }

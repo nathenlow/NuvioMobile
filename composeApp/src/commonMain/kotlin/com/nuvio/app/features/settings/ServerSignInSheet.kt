@@ -122,7 +122,7 @@ internal fun ServerSignInSheet(
     }
 
     NuvioModalBottomSheet(
-        onDismissRequest = { if (!connecting) onDismiss() },
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
         Column(

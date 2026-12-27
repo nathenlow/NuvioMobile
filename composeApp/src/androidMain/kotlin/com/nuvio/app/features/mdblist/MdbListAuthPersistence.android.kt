@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.nuvio.app.core.storage.isPermanentDecryptFailure
 import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -32,8 +33,8 @@ internal actual object PlatformMdbListAuthPersistence : MdbListAuthPersistence {
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, decode(parts[0])))
             cipher.updateAAD("$keyAlias:$key".toByteArray(Charsets.UTF_8))
             cipher.doFinal(decode(parts[1])).toString(Charsets.UTF_8)
-        } catch (_: Exception) {
-            if (!preferences.edit().remove(key).commit()) throw IOException("Unable to clear protected credentials")
+        } catch (error: Exception) {
+            if (error.isPermanentDecryptFailure() && !preferences.edit().remove(key).commit()) throw IOException("Unable to clear protected credentials")
             null
         }
     }

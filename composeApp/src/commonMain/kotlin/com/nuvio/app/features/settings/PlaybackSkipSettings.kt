@@ -102,7 +102,7 @@ internal fun PlaybackSkipSettings(
                     val notSetLabel = stringResource(Res.string.settings_playback_not_set)
                     SettingsNavigationRow(
                         title = stringResource(Res.string.settings_playback_introdb_api_key),
-                        description = settings.introDbApiKey.ifBlank { notSetLabel },
+                        description = settings.introDbApiKey.takeIf(String::isNotBlank)?.let { "••••••" + it.takeLast(4) } ?: notSetLabel,
                         isTablet = isTablet,
                         onClick = { showIntroDbApiKeyDialog = true },
                     )

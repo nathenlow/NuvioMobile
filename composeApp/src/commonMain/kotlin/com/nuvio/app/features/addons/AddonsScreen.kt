@@ -151,6 +151,8 @@ private fun AddonsPageHeader(
                             AddonInstallModalState.Success(result.manifest.name)
                         }
 
+                        is AddAddonResult.ConfirmationRequired -> null
+
                         is AddAddonResult.TrackingConsentRequired -> {
                             AddonRepository.requestTrackingConsent(result.manifest)
                             null
@@ -166,6 +168,8 @@ private fun AddonsPageHeader(
 
         SectionHeader(stringResource(Res.string.addons_section_installed))
         val reloadingAllMessage = stringResource(Res.string.addons_reload_all_profiles_done)
+        val reloadFailedMessage = stringResource(Res.string.addons_reload_all_profiles_failed)
+        val profilesUnknownMessage = stringResource(Res.string.addons_reload_all_profiles_unlisted)
         var reloadingAllProfiles by remember { mutableStateOf(false) }
         NuvioPrimaryButton(
             text = stringResource(
@@ -176,9 +180,18 @@ private fun AddonsPageHeader(
             onClick = {
                 reloadingAllProfiles = true
                 coroutineScope.launch {
-                    val count = runCatching { AddonRepository.refreshAllProfiles() }.getOrDefault(0)
-                    reloadingAllProfiles = false
-                    NuvioToastController.show(reloadingAllMessage.replace("%1\$d", count.toString()))
+                    val result = try {
+                        AddonRepository.refreshAllProfiles()
+                    } finally {
+                        reloadingAllProfiles = false
+                    }
+                    NuvioToastController.show(
+                        listOfNotNull(
+                            reloadingAllMessage.replace("%1\$d", result.reloaded.toString()),
+                            reloadFailedMessage.replace("%1\$d", result.failed.toString()).takeIf { result.failed > 0 },
+                            profilesUnknownMessage.takeIf { result.otherProfilesUnknown },
+                        ).joinToString(". "),
+                    )
                 }
             },
         )
@@ -200,6 +213,7 @@ private fun AddonsPageHeader(
                             AddonInstallModalState.Success(result.manifest.name)
                         }
 
+                        is AddAddonResult.ConfirmationRequired,
                         is AddAddonResult.TrackingConsentRequired -> null
 
                         is AddAddonResult.Error -> AddonInstallModalState.Error(result.message)
@@ -207,6 +221,33 @@ private fun AddonsPageHeader(
                 }
             },
             onDismiss = AddonRepository::dismissTrackingConsent,
+        )
+    }
+
+    val linkedAddon by AddonRepository.pendingLinkInstall.collectAsStateWithLifecycle()
+    linkedAddon?.let { manifest ->
+        NuvioStatusModal(
+            title = stringResource(Res.string.addons_link_install_title),
+            message = stringResource(
+                Res.string.addons_link_install_message,
+                manifest.name,
+                manifest.transportUrl.hostForLogs(),
+            ),
+            isVisible = true,
+            confirmText = stringResource(Res.string.action_install),
+            dismissText = stringResource(Res.string.action_cancel),
+            onConfirm = {
+                installModalState = AddonInstallModalState.Checking
+                coroutineScope.launch {
+                    installModalState = when (val result = AddonRepository.installFromLink(manifest)) {
+                        is AddAddonResult.Success -> AddonInstallModalState.Success(result.manifest.name)
+                        is AddAddonResult.Error -> AddonInstallModalState.Error(result.message)
+                        is AddAddonResult.ConfirmationRequired,
+                        is AddAddonResult.TrackingConsentRequired -> null
+                    }
+                }
+            },
+            onDismiss = AddonRepository::dismissLinkInstall,
         )
     }
 

@@ -285,6 +285,9 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun reprioritize(fileNames: List<String>) = IosBackgroundDownloads.reprioritize(fileNames)
 
+    /** Every profile's list is checked instead; the system keeps an unfinished file outside the folder. */
+    actual fun fileNamesInTransfer(): Set<String> = emptySet()
+
     @OptIn(ExperimentalForeignApi::class)
     actual fun listDownloadEntries(): List<String> =
         NSFileManager.defaultManager.contentsOfDirectoryAtPath(downloadsDirectoryPath(), null)
@@ -338,6 +341,11 @@ private class IosBackgroundTaskHandle(
 ) : DownloadsTaskHandle {
     // Stopping keeps what was received, so the download can carry on later; deleting it clears that.
     override fun cancel() = IosBackgroundDownloads.pause(fileName)
+
+    override fun detach(): Boolean {
+        IosBackgroundDownloads.detach(fileName)
+        return true
+    }
 }
 
 private class IosDownloadsTaskHandle(

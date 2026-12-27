@@ -3,6 +3,8 @@ package com.nuvio.app.features.downloads
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.profiles.ProfileStorage
 
 /** The buttons of the download notification. They act on the whole queue. */
 class DownloadsNotificationActionReceiver : BroadcastReceiver() {
@@ -13,18 +15,24 @@ class DownloadsNotificationActionReceiver : BroadcastReceiver() {
         DownloadsStorage.initialize(appContext)
         DownloadsPlatformDownloader.initialize(appContext)
         DownloadsLiveStatusPlatform.initialize(appContext)
+        // Without the app's screens the active profile is not known yet, and its downloads would not be the ones listed.
+        ProfileStorage.initialize(appContext)
+        ProfileRepository.restoreActiveProfileId()
         DownloadsRepository.ensureLoaded()
 
         when (action) {
             actionPauseAll -> {
                 scheduler.store.transfers.value.values
                     .filter { it.item.status == DownloadStatus.Downloading }
-                    .forEach { scheduler.pause(it.item.fileName) }
+                    .forEach { scheduler.pause(it.item.fileName, withAll = true) }
                 DownloadsRepository.pauseActiveDownloads()
             }
             actionResumeAll -> {
+                val listed = DownloadsRepository.uiState.value.items.mapTo(hashSetOf()) { it.id }
+                // Another profile's downloads only when they were stopped from here.
                 val managed = scheduler.store.transfers.value.values
                     .filter { it.item.status == DownloadStatus.Paused || it.item.status == DownloadStatus.Failed }
+                    .filter { it.item.id in listed || it.pausedWithAll }
                 managed.forEach {
                     scheduler.enqueue(it.item)
                     DownloadsRepository.reattachBackgroundDownload(it.item.id)
@@ -34,7 +42,15 @@ class DownloadsNotificationActionReceiver : BroadcastReceiver() {
                     .filter { (it.status == DownloadStatus.Paused || it.status == DownloadStatus.Failed) && it.id !in managedIds }
                     .forEach { DownloadsRepository.resumeDownload(it.id) }
             }
-            actionCancelAll -> DownloadsRepository.cancelUnfinishedDownloads()
+            actionCancelAll -> {
+                DownloadsRepository.cancelUnfinishedDownloads()
+                // What is left running belongs to other profiles, and was in the notification too.
+                DownloadsRepository.cancelOtherProfilesDownloads(
+                    scheduler.store.transfers.value.values
+                        .filter { it.item.status == DownloadStatus.Downloading }
+                        .mapTo(hashSetOf()) { it.item.fileName },
+                )
+            }
             actionCancelMove -> {
                 DownloadsRepository.cancelStorageMove()
                 DownloadsLiveStatusPlatform.cancelMoveNotification()

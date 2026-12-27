@@ -16,6 +16,12 @@ internal data class DownloadPlatformRequest(
 
 internal interface DownloadsTaskHandle {
     fun cancel()
+
+    /**
+     * Lets the transfer carry on without reporting here, for when its download is no longer listed.
+     * True when the platform saves the outcome for the list to pick up, so this handle can be dropped.
+     */
+    fun detach(): Boolean = false
 }
 
 internal object DownloadTorrentStatsStore {
@@ -101,4 +107,7 @@ internal expect object DownloadsPlatformDownloader {
 
     /** Names of everything in the downloads folder: videos, partial files and their side folders. */
     fun listDownloadEntries(): List<String>
+
+    /** Files of unfinished downloads the platform keeps track of itself, whichever profile they belong to. */
+    fun fileNamesInTransfer(): Set<String>
 }

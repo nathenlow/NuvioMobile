@@ -108,12 +108,12 @@ private fun decodeLibraryItem(row: JsonObject, bucket: MdbListItemType? = null):
     if (declaredType in listOf("season", "episode")) return null
     if (type == null || declaredType != null && mdbListLibraryType(declaredType) == null || bucket != null && type != bucket) throw MdbListDecodingException()
     val nested = row.objectValue("ids")
-    val ids = decodeMdbListIds(buildJsonObject {
+    val ids = decodeMdbListIdsOrNull(buildJsonObject {
         row.number("id")?.let { put("tmdb", it) }
         row.text("imdb_id")?.let { put("imdb", it) }
         row.number("tvdb_id")?.let { put("tvdb", it) }
         nested?.forEach { (key, value) -> if (value != kotlinx.serialization.json.JsonNull) put(key, value) }
-    })
+    }) ?: return null
     return MdbListLibraryItem(
         type = type,
         media = MdbListMedia(

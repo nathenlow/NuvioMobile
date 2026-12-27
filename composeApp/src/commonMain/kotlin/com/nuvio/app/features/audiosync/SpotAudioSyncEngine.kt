@@ -107,6 +107,7 @@ internal class SpotAudioSyncEngine(
     private val pendingReferences = HashMap<String, MutableList<(List<Triple<Long, Long, String>>) -> Unit>>()
     private val fallbackListeners = ArrayList<() -> Unit>()
     private val poolLock = SynchronizedObject()
+    private val recognizerLock = SynchronizedObject()
     private val poolCandidatesRequested = HashSet<String>()
     private val poolReferencesRequested = HashSet<String>()
     private val switchedAway = HashSet<String>()
@@ -255,6 +256,7 @@ internal class SpotAudioSyncEngine(
         prepareRecognizer()
         val request = sessionRequest.incrementAndGet()
         session = null
+        asr.stopSession()
         stopPool()
         val handedOver = handover?.takeIf { it.key == key }
         handover = null
@@ -274,6 +276,7 @@ internal class SpotAudioSyncEngine(
             if (!enabled) return@launch
             if (handedOver != null) {
                 adoptHandover(started, handedOver)
+                startRecognition(started)
                 return@launch
             }
             notify(AudioSyncStatus.Listening)
@@ -311,16 +314,16 @@ internal class SpotAudioSyncEngine(
     }
 
     fun release() {
-        released = true
+        val held = synchronized(recognizerLock) {
+            released = true
+            recognizer.also { recognizer = null }
+        }
         session = null
         stopPool()
         model = null
         asr.release()
         scope.cancel()
-        if (recognizer != null) {
-            recognizer = null
-            recognizers?.release()
-        }
+        if (held != null) recognizers?.release()
     }
 
     private fun audioIsForeign(): Boolean {
@@ -356,11 +359,13 @@ internal class SpotAudioSyncEngine(
                     updateListening()
                     return@launch
                 }
-                if (released || !enabled) {
+                val kept = synchronized(recognizerLock) {
+                    (!released && enabled).also { if (it) recognizer = loaded }
+                }
+                if (!kept) {
                     source.release()
                     return@launch
                 }
-                recognizer = loaded
                 asr.setRecognizer(loaded)
                 log("speech recognizer ready")
             } catch (cancel: CancellationException) {

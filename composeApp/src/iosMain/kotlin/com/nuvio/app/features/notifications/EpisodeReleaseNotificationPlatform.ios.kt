@@ -11,6 +11,7 @@ import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import kotlinx.coroutines.suspendCancellableCoroutine
+import com.nuvio.app.core.time.gregorianCalendar
 import platform.Foundation.NSCalendar
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateComponents
@@ -71,7 +72,7 @@ internal actual object EpisodeReleaseNotificationPlatform {
 
         requests.forEach { request ->
             val dateComponents = buildDateComponents(request.releaseDateIso) ?: return@forEach
-            val scheduledDate = NSCalendar.currentCalendar.dateFromComponents(dateComponents) ?: return@forEach
+            val scheduledDate = gregorianCalendar().dateFromComponents(dateComponents) ?: return@forEach
             if (scheduledDate.timeIntervalSince1970 <= NSDate().timeIntervalSince1970) return@forEach
 
             val content = buildNotificationContent(request)
@@ -193,7 +194,7 @@ internal actual object EpisodeReleaseNotificationPlatform {
             this.hour = EpisodeReleaseNotificationHour.toLong()
             this.minute = EpisodeReleaseNotificationMinute.toLong()
             this.second = 0
-            this.calendar = NSCalendar.currentCalendar
+            this.calendar = gregorianCalendar()
             setTimeZone(NSCalendar.currentCalendar.timeZone)
         }
     }

@@ -24,6 +24,9 @@ internal object PartySync {
     const val REJOIN_GAP_MS = 2_000L
     const val BEHIND_STEP_MS = 5_000L
 
+    /** A larger jump than a real party reaches would lock everyone else's changes out. */
+    const val MAX_SEQ_JUMP = 1_000_000L
+
     fun expectedPositionMs(playback: PartyPlayback, nowMs: Long, durationMs: Long = 0L): Long {
         val position = if (playback.paused) {
             playback.positionMs
@@ -37,6 +40,7 @@ internal object PartySync {
 
     fun isNewer(candidate: PartyPlayback, current: PartyPlayback?): Boolean {
         if (current == null) return true
+        if (candidate.seq - current.seq > MAX_SEQ_JUMP) return false
         if (candidate.seq != current.seq) return candidate.seq > current.seq
         return candidate.memberId.orEmpty() > current.memberId.orEmpty()
     }

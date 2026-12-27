@@ -171,12 +171,10 @@ internal fun findBestInternalSubtitleTrackIndex(
             if (normalizedTarget == "pt-br") {
                 val brazilianFromGenericPt = findBrazilianPortugueseInGenericPtTracks(tracks, normalOnly)
                 if (brazilianFromGenericPt >= 0) return brazilianFromGenericPt
-                if (targetPosition == 0) return -1
             }
             if (normalizedTarget == "es-419") {
                 val latinoFromGenericEs = findLatinoSpanishInGenericEsTracks(tracks, normalOnly)
                 if (latinoFromGenericEs >= 0) return latinoFromGenericEs
-                if (targetPosition == 0) return -1
             }
             continue
         }
@@ -197,7 +195,10 @@ internal fun findBestInternalSubtitleTrackIndex(
                     name = track.label,
                     trackId = track.id,
                 )
-                if (variant != normalizedTarget && variant != track.language?.lowercase()) {
+                if (
+                    variant != normalizedTarget &&
+                    variant != track.language?.let(SubtitleLanguageMatching::normalizeLanguageCode)
+                ) {
                     continue
                 }
             }
@@ -210,6 +211,10 @@ internal fun findBestInternalSubtitleTrackIndex(
         }
         if (normalizedTarget == "es" || normalizedTarget == "es-419") {
             val tieBroken = breakSpanishSubtitleTie(tracks, preferredCandidateIndexes, normalizedTarget)
+            if (tieBroken >= 0) return tieBroken
+        }
+        if (normalizedTarget == "zh-tw" || normalizedTarget == "zh-cn") {
+            val tieBroken = breakChineseSubtitleTie(tracks, preferredCandidateIndexes, normalizedTarget)
             if (tieBroken >= 0) return tieBroken
         }
         return preferredCandidateIndexes.rankedBestEmbeddedIndex(tracks)
@@ -444,6 +449,22 @@ internal fun breakSpanishSubtitleTie(
     }
 }
 
+/** The script the user asked for, then a track that names neither, then the other script. */
+internal fun breakChineseSubtitleTie(
+    tracks: List<SubtitleTrack>,
+    candidateIndexes: List<Int>,
+    normalizedTarget: String,
+): Int {
+    val traditional = SubtitleLanguageMatching.TRADITIONAL_CHINESE_TAGS
+    val simplified = SubtitleLanguageMatching.SIMPLIFIED_CHINESE_TAGS
+    val (wanted, other) = if (normalizedTarget == "zh-tw") traditional to simplified else simplified to traditional
+    val best = candidateIndexes.filter { subtitleHasAnyTag(tracks[it], wanted) && !subtitleHasAnyTag(tracks[it], other) }
+        .ifEmpty { candidateIndexes.filter { subtitleHasAnyTag(tracks[it], wanted) } }
+        .ifEmpty { candidateIndexes.filterNot { subtitleHasAnyTag(tracks[it], other) } }
+        .ifEmpty { candidateIndexes }
+    return best.rankedBestEmbeddedIndex(tracks)
+}
+
 private fun subtitleHasAnyTag(track: SubtitleTrack, tags: List<String>): Boolean {
     return SubtitleLanguageMatching.subtitleHasAnyTag(
         name = track.label,
@@ -537,16 +558,18 @@ internal fun findPersistedAddonSubtitle(
         subtitles.firstOrNull { it.url == url }?.let { return it }
     }
     // URLs usually change between episodes, but an addon may keep its ids stable: when it
-    // offers several subtitles in one language, the id tells the one the user picked.
+    // offers several subtitles in one language, the id tells the one the user picked. An id made up
+    // from the list position can land on another language, so the language has to match too.
+    val savedLanguage = preference.subtitleLanguage?.takeIf { it.isNotBlank() }
     preference.addonSubtitleId?.takeIf { it.isNotBlank() }?.let { id ->
         subtitles.firstOrNull { subtitle ->
-            subtitle.id == id && (
+            subtitle.id == id && (savedLanguage == null || addonSubtitleMatchesLanguage(subtitle, savedLanguage)) && (
                 preference.addonSubtitleAddonName.isNullOrBlank() ||
                     subtitle.addonName.equals(preference.addonSubtitleAddonName, ignoreCase = true)
                 )
         }?.let { return it }
     }
-    val language = preference.subtitleLanguage?.takeIf { it.isNotBlank() } ?: return null
+    val language = savedLanguage ?: return null
     val candidates = subtitles.filter { addonSubtitleMatchesLanguage(it, language) }
     val providerCandidates = preference.addonSubtitleAddonName?.takeIf { it.isNotBlank() }?.let { name ->
         candidates.filter { it.addonName.equals(name, ignoreCase = true) }
@@ -557,50 +580,53 @@ internal fun findPersistedAddonSubtitle(
     } ?: preferredCandidates.firstOrNull()
 }
 
+/**
+ * The track the user picked before, in a file whose tracks may differ. Track ids are only positions
+ * inside one file, so an id counts only among tracks with the saved language and forced state.
+ */
 internal fun findPersistedSubtitleTrackIndex(
     tracks: List<SubtitleTrack>,
     preference: PersistedPlayerTrackPreference,
 ): Int {
-    preference.subtitleTrackId?.takeIf { it.isNotBlank() }?.let { trackId ->
-        tracks.firstOrNull { it.id == trackId }?.let { return it.index }
-    }
+    val trackId = preference.subtitleTrackId?.takeIf { it.isNotBlank() }
+    val name = preference.subtitleName?.takeIf { it.isNotBlank() }
+    val language = preference.subtitleLanguage?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+    fun SubtitleTrack.hasLanguage() = !this.language.isNullOrBlank() && !this.language.equals("und", ignoreCase = true)
+    fun SubtitleTrack.hasSavedName() = name != null && label.trim().equals(name.trim(), ignoreCase = true)
 
-    val languageCandidates = preference.subtitleLanguage?.takeIf { it.isNotBlank() }?.let { language ->
-        tracks.indices.filter { index ->
-            SubtitleLanguageMatching.matchesLanguageCode(tracks[index].language, language) ||
-                subtitleTrackMatchesLanguage(tracks[index], language)
+    val candidates = tracks.filter { track ->
+        val languageMatches = if (language != null) {
+            SubtitleLanguageMatching.matchesLanguageCode(track.language, language) ||
+                subtitleTrackMatchesLanguage(track, language)
+        } else {
+            !track.hasLanguage()
         }
-    }.orEmpty()
-    val forcedFiltered = if (preference.subtitleIsForced == true) {
-        languageCandidates.filter { index -> tracks[index].isForced }
-    } else {
-        languageCandidates
+        languageMatches && (preference.subtitleIsForced == null || track.isForced == preference.subtitleIsForced)
     }
-    if (forcedFiltered.size == 1) return tracks[forcedFiltered.first()].index
-    if (forcedFiltered.size > 1) {
+    candidates.firstOrNull { it.id == trackId && (name == null || it.hasSavedName()) }?.let { return it.index }
+    candidates.firstOrNull { it.hasSavedName() }?.let { return it.index }
+    candidates.firstOrNull { it.id == trackId }?.let { return it.index }
+
+    if (language != null && candidates.isNotEmpty()) {
         val targetVariant = SubtitleLanguageMatching.detectTrackLanguageVariant(
             language = preference.subtitleLanguage,
             name = preference.subtitleName,
             trackId = preference.subtitleTrackId,
         )
-        val variantMatch = forcedFiltered.firstOrNull { index ->
+        val variantMatches = candidates.filter { track ->
             SubtitleLanguageMatching.detectTrackLanguageVariant(
-                language = tracks[index].language,
-                name = tracks[index].label,
-                trackId = tracks[index].id,
+                language = track.language,
+                name = track.label,
+                trackId = track.id,
             ) == targetVariant
-        }
-        return tracks[variantMatch ?: forcedFiltered.first()].index
+        }.ifEmpty { candidates }
+        return variantMatches[variantMatches.indices.toList().rankedBestEmbeddedIndex(variantMatches)].index
     }
 
-    preference.subtitleName?.takeIf { it.isNotBlank() }?.let { name ->
-        val nameMatches = tracks.filter { it.label.equals(name, ignoreCase = true) }
-        val forcedNameMatches = if (preference.subtitleIsForced == true) {
-            nameMatches.filter { it.isForced }
-        } else {
-            nameMatches
-        }
-        forcedNameMatches.firstOrNull()?.let { return it.index }
-    }
-    return -1
+    // The same name on a track that doesn't say its language, or when no language was saved.
+    return tracks.firstOrNull { track ->
+        track.hasSavedName() &&
+            (language == null || !track.hasLanguage()) &&
+            (preference.subtitleIsForced == null || track.isForced == preference.subtitleIsForced)
+    }?.index ?: -1
 }

@@ -1,5 +1,11 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.details.MetaDetails
+
+/** The details of the title that plays; the details page may have shown another one since. */
+internal val PlayerScreenRuntime.playingMeta: MetaDetails?
+    get() = listOfNotNull(metaUiState.meta, playerMeta).firstOrNull { it.id == parentMetaId }
+
 internal val PlayerScreenRuntime.contentLanguage: String?
     get() {
         val metadata = listOfNotNull(metaUiState.meta, playerMeta).filter {

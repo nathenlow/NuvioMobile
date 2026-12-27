@@ -250,7 +250,7 @@ internal class PlayerScreenRuntime(
     var nextEpisodeAutoPlayJob by mutableStateOf<Job?>(null)
     var nextEpisodeAutoPlayAutomatic by mutableStateOf(false)
     var nextEpisodePreloadJob by mutableStateOf<Job?>(null)
-    var nextEpisodePreloadTriggered by mutableStateOf(false)
+    var preloadedNextEpisodeId by mutableStateOf<String?>(null)
     var consecutiveAutoPlayCount by mutableStateOf(0)
     var stillWatchingCountdown by mutableStateOf<Int?>(null)
     var stillWatchingJob by mutableStateOf<Job?>(null)
@@ -265,6 +265,13 @@ internal class PlayerScreenRuntime(
     var sourceFallbackAttempts = 0
     val sourceFallbackTriedKeys = mutableSetOf<String>()
     var sourceFallbackJob: Job? = null
+
+    /** Opens the source picked last; a newer pick or switch replaces it. */
+    var sourceSwitchJob: Job? = null
+    var sourceSwitchIsAutoPlay = false
+
+    /** Counts torrent starts, as starting the same torrent again changes nothing else. */
+    var p2pStartRequest by mutableStateOf(0)
     /** Automatic Usenet fallback of the release playing now, from the stream screen or a source switch. */
     var usenetFallbackSession: UsenetFallbackSession? = null
     var usenetFallbackJob: Job? = null

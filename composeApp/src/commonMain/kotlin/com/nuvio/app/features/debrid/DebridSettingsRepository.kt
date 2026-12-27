@@ -330,6 +330,7 @@ object DebridSettingsRepository {
             DebridStreamCodecFilter.ANY,
         )
         val parsedStreamPreferences = parseStreamPreferences(DebridSettingsStorage.loadStreamPreferences())
+            ?.withoutImpliedResolutions(streamMinimumQuality)
         streamPreferences = parsedStreamPreferences
             ?: legacyStreamPreferences(
                 maxResults = streamMaxResults,
@@ -515,10 +516,21 @@ private fun DebridStreamPreferences.applyCodecFilter(
         },
     )
 
-private fun resolutionsForMinimumQuality(quality: DebridStreamMinimumQuality): List<DebridStreamResolution> =
-    DebridStreamResolution.defaultOrder.filter {
-        it.value >= quality.minResolution && it != DebridStreamResolution.UNKNOWN
-    }
+/** Empty for [DebridStreamMinimumQuality.ANY], as a list would hide results without a known resolution. */
+internal fun resolutionsForMinimumQuality(quality: DebridStreamMinimumQuality): List<DebridStreamResolution> =
+    if (quality == DebridStreamMinimumQuality.ANY) emptyList() else knownResolutions(quality.minResolution)
+
+private fun knownResolutions(minimum: Int): List<DebridStreamResolution> =
+    DebridStreamResolution.defaultOrder.filter { it.value >= minimum && it != DebridStreamResolution.UNKNOWN }
+
+/** Earlier versions saved "any quality" as a list of every known resolution. */
+internal fun DebridStreamPreferences.withoutImpliedResolutions(
+    minimumQuality: DebridStreamMinimumQuality,
+): DebridStreamPreferences {
+    val implied = minimumQuality == DebridStreamMinimumQuality.ANY &&
+        requiredResolutions.toSet() == knownResolutions(DebridStreamMinimumQuality.ANY.minResolution).toSet()
+    return if (implied) copy(requiredResolutions = emptyList()) else this
+}
 
 private fun sortCriteriaForLegacyMode(mode: DebridStreamSortMode): List<DebridStreamSortCriterion> =
     when (mode) {

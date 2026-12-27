@@ -7,10 +7,10 @@ import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.servers.ServerCatalog
 import com.nuvio.app.features.servers.ServerRepository
 import kotlinx.atomicfu.atomic
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -587,7 +587,7 @@ object HomeCatalogSettingsRepository {
             val remoteKeys = remotePreferences.keys
             val knownKeys = knownPreferenceKeys()
             val preservedPreferences = preferences.filterKeys { key ->
-                key !in remoteKeys && (key in knownKeys || key.requiresExplicitSyncKey())
+                key !in remoteKeys && (key in knownKeys || key.requiresExplicitSyncKey() || ServerCatalog.isServerKey(key))
             }
             preferences = preservedPreferences + remotePreferences
             normalizePreferences()

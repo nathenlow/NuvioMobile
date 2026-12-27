@@ -1,6 +1,7 @@
 package com.nuvio.app.features.details
 
 import android.app.Application
+import com.nuvio.app.core.cache.ExpiringCache
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.poster.CustomPosterUrlStorage
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
@@ -132,7 +133,7 @@ class MetaDetailsPosterNavigationTest {
             .newInstance(meta, meta.takeIf { enriched }, fingerprint.takeIf { enriched })
         val cache = repositoryClass.getDeclaredField("cachedMetaByRequestKey")
             .apply { isAccessible = true }
-            .get(MetaDetailsRepository) as MutableMap<String, Any>
+            .get(MetaDetailsRepository) as ExpiringCache<String, Any>
         cache["${meta.type}:${meta.id}"] = entry
     }
 }

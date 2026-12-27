@@ -10,6 +10,7 @@ import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -18,6 +19,8 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.cloud_library_playback_disabled
 import nuvio.composeapp.generated.resources.cloud_library_provider_unavailable
 import org.jetbrains.compose.resources.getString
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeSource
 
 internal class CloudLibraryStore(
     private val credentialsProvider: suspend () -> List<DebridServiceCredential>,
@@ -102,6 +105,8 @@ object CloudLibraryRepository {
     private val profileLock = SynchronizedObject()
     private var profileId: Int? = null
     private var profileGeneration = 0L
+    private val resolvedUrls = mutableMapOf<String, TimeSource.Monotonic.ValueTimeMark>()
+    private val RESOLVED_URL_LIFETIME = 30.minutes
     val uiState = _uiState.asStateFlow()
 
     fun onProfileChanged(profileId: Int) = synchronized(profileLock) {
@@ -116,6 +121,7 @@ object CloudLibraryRepository {
         profileGeneration++
         this.profileId = profileId
         loadedConnectionKeys = emptyList()
+        resolvedUrls.clear()
         _uiState.value = CloudLibraryUiState()
     }
 
@@ -211,7 +217,8 @@ object CloudLibraryRepository {
             videoId = videoId,
         )?.let { target -> return CloudLibraryPlaybackTargetLookupResult.Found(target) }
 
-        val refreshed = refreshForCurrentProfile(beginRefresh())
+        // In this repository's scope, so that the list is not left half loaded when the caller goes away.
+        val refreshed = scope.async { refreshForCurrentProfile(beginRefresh()) }.await()
         val refreshedTarget = refreshed.findPlaybackTargetForProgress(
             contentId = contentId,
             videoId = videoId,
@@ -232,7 +239,7 @@ object CloudLibraryRepository {
             return CloudLibraryPlaybackResult.Failed(getString(Res.string.cloud_library_playback_disabled))
         }
         val generation = synchronized(profileLock) { profileGeneration }
-        val result = store.resolvePlayback(item, file)
+        val result = store.resolvePlayback(item, file.withoutExpiredUrl())
         return synchronized(profileLock) {
             if (generation != profileGeneration) return@synchronized CloudLibraryPlaybackResult.MissingCredentials
             if (result is CloudLibraryPlaybackResult.Success) {
@@ -242,12 +249,21 @@ object CloudLibraryRepository {
         }
     }
 
+    /** Providers' links stop working after a while, so an older one is asked for again. */
+    private fun CloudLibraryFile.withoutExpiredUrl(): CloudLibraryFile = synchronized(profileLock) {
+        val resolvedAt = playbackUrl?.let(resolvedUrls::get)
+        if (resolvedAt == null || resolvedAt.elapsedNow() < RESOLVED_URL_LIFETIME) return@synchronized this
+        resolvedUrls -= playbackUrl
+        copy(playbackUrl = null)
+    }
+
     private fun rememberResolvedPlaybackUrl(
         item: CloudLibraryItem,
         file: CloudLibraryFile,
         url: String,
     ) {
         if (url.isBlank()) return
+        resolvedUrls.getOrPut(url) { TimeSource.Monotonic.markNow() }
         _uiState.update { current ->
             current.withResolvedPlaybackUrl(
                 item = item,

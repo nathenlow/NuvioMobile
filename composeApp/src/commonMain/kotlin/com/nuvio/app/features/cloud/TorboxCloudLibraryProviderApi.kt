@@ -16,7 +16,7 @@ internal class TorboxCloudLibraryProviderApi : CloudLibraryProviderApi {
             val usenet = TorboxApiClient.listCloudUsenet(apiKey).itemsOrThrow(CloudLibraryItemType.Usenet)
             val web = TorboxApiClient.listCloudWebDownloads(apiKey).itemsOrThrow(CloudLibraryItemType.WebDownload)
             torrents + usenet + web
-        }
+        }.onFailure { if (it is CancellationException) throw it }
 
     override suspend fun resolvePlayback(
         apiKey: String,

@@ -280,12 +280,13 @@ object CatalogRepository {
                     )
                 },
                 onFailure = { error ->
+                    if (error is CancellationException) throw error
                     if (activeRequest != request) return@fold
 
                     _uiState.value = current.copy(
                         items = if (reset) emptyList() else current.items,
                         isLoading = false,
-                        nextSkip = null,
+                        nextSkip = if (reset) null else current.nextSkip,
                         errorMessage = error.serverMessage() ?: error.message ?: getString(Res.string.catalog_load_failed),
                     )
                 },

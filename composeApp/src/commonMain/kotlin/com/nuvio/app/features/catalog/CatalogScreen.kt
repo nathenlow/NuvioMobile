@@ -125,14 +125,14 @@ fun CatalogScreen(
             }
     }
 
-    LaunchedEffect(gridState, uiState.canLoadMore, uiState.isLoading) {
+    LaunchedEffect(gridState, uiState.canLoadMore, uiState.isLoading, uiState.errorMessage) {
         snapshotFlow { gridState.layoutInfo }
             .map { layoutInfo ->
                 val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                 lastVisible >= layoutInfo.totalItemsCount - 6
             }
             .distinctUntilChanged()
-            .filter { it && uiState.canLoadMore && !uiState.isLoading }
+            .filter { it && uiState.canLoadMore && !uiState.isLoading && uiState.errorMessage == null }
             .collect {
                 CatalogRepository.loadMore()
             }
@@ -229,6 +229,10 @@ fun CatalogScreen(
                     if (uiState.isLoading) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             CatalogLoadingFooter()
+                        }
+                    } else if (uiState.errorMessage != null && uiState.canLoadMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            CatalogRetryFooter(onRetry = CatalogRepository::loadMore)
                         }
                     }
                 }

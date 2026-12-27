@@ -281,6 +281,17 @@ private struct PendingLoadRequest {
     let queuedAtUptime: TimeInterval
 }
 
+/// A subtitle or audio file to open next to the video.
+private struct ExternalTrackAdd {
+    enum Kind { case startupSubtitle, pickedSubtitle, audio }
+
+    let kind: Kind
+    /// The mpv command with its arguments.
+    let args: [String]
+    /// Sent with this file's request on top of the video's own headers.
+    var headers: [String: String] = [:]
+}
+
 /// Where the video was when the audio or subtitle track last changed.
 private struct TrackSwitch {
     /// How long after the change an end of the file can still come from it, in seconds.
@@ -352,6 +363,10 @@ final class MPVPlayerViewController: UIViewController {
     private var pendingSurfaceLayoutWorkItems: [DispatchWorkItem] = []
     private var pendingLoadRequest: PendingLoadRequest?
     private var startupSubtitles: [PluginSubtitle] = []
+    private var waitingTrackAdds: [ExternalTrackAdd] = []
+    private var runningTrackAdds: [UInt64: ExternalTrackAdd] = [:]
+    private var lastTrackAddId: UInt64 = 0
+    private var resumesInForeground = false
     /// mpv's sub-add needs a loaded file. An add-on subtitle selected before that (Nuvio restores
     /// the remembered one as soon as add-ons answer, often while the stream still opens) waits here.
     private var pendingSubtitleUrl: String?
@@ -683,7 +698,9 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     func pauseBackgroundPlayback() {
+        let wasPlaying = !getFlag("pause")
         pausePlayback()
+        resumesInForeground = wasPlaying
         setStringProperty("vid", "no")
     }
 
@@ -696,7 +713,9 @@ final class MPVPlayerViewController: UIViewController {
         let wasInPictureInPicture = pictureInPictureController?.enteredForeground() == true
         if wasInPictureInPicture { return }
         restoreBackgroundVideo()
-        playPlayback()
+        // A video the user had paused stays paused.
+        if resumesInForeground { playPlayback() }
+        resumesInForeground = false
     }
 
     // MARK: - Playback API
@@ -765,10 +784,11 @@ final class MPVPlayerViewController: UIViewController {
         }
         setStringProperty("start", state.map { String(format: "%.3f", $0.position) } ?? "none")
         startupSubtitles = request.subtitles
+        waitingTrackAdds = []
         command("loadfile", args: [request.urlString, "replace"])
         if let audioUrl = request.audioUrl, !audioUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-                self?.command("audio-add", args: [audioUrl, "select"], checkForErrors: false)
+                self?.addExternalTrack(ExternalTrackAdd(kind: .audio, args: ["audio-add", audioUrl, "select"]))
             }
         }
     }
@@ -822,6 +842,7 @@ final class MPVPlayerViewController: UIViewController {
     func pausePlayback() {
         guard mpv != nil else { return }
         setFlag("pause", true)
+        resumesInForeground = false
         trackSwitch?.wasPlaying = false
         reloadState?.isPlaying = false
         isPlayerPlaying = false
@@ -893,7 +914,7 @@ final class MPVPlayerViewController: UIViewController {
                 setStringProperty("sid", "\(getInt("track-list/\(loaded)/id"))")
             } else {
                 let name = title ?? (source as NSString).lastPathComponent
-                command("sub-add", args: [source, "select", name] + (language.map { [$0] } ?? []), checkForErrors: false)
+                addPickedSubtitle([source, "select", name] + (language.map { [$0] } ?? []))
             }
         }
         if state.isMoved {
@@ -1020,6 +1041,7 @@ final class MPVPlayerViewController: UIViewController {
 
     func selectSubtitle(_ trackId: Int) {
         guard mpv != nil else { return }
+        cancelPickedSubtitle()
         noteTrackSwitch()
         if trackId < 0 {
             setStringProperty("sid", "no")
@@ -1034,7 +1056,58 @@ final class MPVPlayerViewController: UIViewController {
             pendingSubtitleUrl = url
             return
         }
-        command("sub-add", args: [url, "select"])
+        addPickedSubtitle([url, "select"])
+    }
+
+    // MARK: - External tracks
+
+    /// mpv finishes `sub-add` and `audio-add` only after it opened the file, which takes as long as
+    /// the server does. So they run beside the interface, and `trackAddFinished` ends them.
+    private func addExternalTrack(_ track: ExternalTrackAdd) {
+        waitingTrackAdds.append(track)
+        startWaitingTrackAdds()
+    }
+
+    /// The subtitle the user chose replaces an earlier choice that is still loading.
+    private func addPickedSubtitle(_ args: [String]) {
+        cancelPickedSubtitle()
+        addExternalTrack(ExternalTrackAdd(kind: .pickedSubtitle, args: ["sub-add"] + args))
+    }
+
+    private func cancelPickedSubtitle() {
+        waitingTrackAdds.removeAll { $0.kind == .pickedSubtitle }
+        guard mpv != nil else { return }
+        for (id, track) in runningTrackAdds where track.kind == .pickedSubtitle {
+            mpv_abort_async_command(mpv, id)
+        }
+    }
+
+    /// Subtitles that come with the stream load one after another, which keeps their order. A choice
+    /// goes ahead of them, but not while request headers of another subtitle are set.
+    private func startWaitingTrackAdds() {
+        guard mpv != nil else { return }
+        while let index = waitingTrackAdds.firstIndex(where: { track in
+            track.kind == .startupSubtitle
+                ? runningTrackAdds.isEmpty
+                : !runningTrackAdds.values.contains { !$0.headers.isEmpty }
+        }) {
+            let track = waitingTrackAdds.remove(at: index)
+            if !track.headers.isEmpty {
+                applyRequestHeaders(activeRequestHeaders.merging(track.headers) { _, subtitleValue in subtitleValue })
+            }
+            lastTrackAddId += 1
+            runningTrackAdds[lastTrackAddId] = track
+            let status = withCArgs(track.args) { mpv_command_async(mpv, lastTrackAddId, $0) }
+            if status < 0 { trackAddFinished(lastTrackAddId, status: status) }
+        }
+    }
+
+    private func trackAddFinished(_ id: UInt64, status: CInt) {
+        guard let track = runningTrackAdds.removeValue(forKey: id), mpv != nil else { return }
+        if !track.headers.isEmpty { applyRequestHeaders(activeRequestHeaders) }
+        checkError(status)
+        if status >= 0, track.kind == .pickedSubtitle { noteTrackSwitch() }
+        startWaitingTrackAdds()
     }
 
     /// Loads the local file at `path` in place of the external track loaded from `replacedUrl`,
@@ -1076,24 +1149,12 @@ final class MPVPlayerViewController: UIViewController {
         }
     }
 
-    private func addSubtitle(_ subtitle: PluginSubtitle, mode: String) {
-        guard mpv != nil else { return }
-        let subtitleHeaders = sanitizeRequestHeaders(subtitle.headers ?? [:])
-        let previousHeaders = activeRequestHeaders
-
-        if !subtitleHeaders.isEmpty {
-            applyRequestHeaders(previousHeaders.merging(subtitleHeaders) { _, subtitleValue in subtitleValue })
-        }
-
-        command(
-            "sub-add",
-            args: [subtitle.url, mode, subtitle.name ?? subtitle.language, subtitle.language],
-            checkForErrors: false
-        )
-
-        if !subtitleHeaders.isEmpty {
-            applyRequestHeaders(previousHeaders)
-        }
+    private func addStartupSubtitle(_ subtitle: PluginSubtitle) {
+        addExternalTrack(ExternalTrackAdd(
+            kind: .startupSubtitle,
+            args: ["sub-add", subtitle.url, "auto", subtitle.name ?? subtitle.language, subtitle.language],
+            headers: sanitizeRequestHeaders(subtitle.headers ?? [:])
+        ))
     }
 
     private func removeExternalSubtitleTracks() {
@@ -1110,6 +1171,7 @@ final class MPVPlayerViewController: UIViewController {
 
     func removeExternalSubtitles() {
         pendingSubtitleUrl = nil
+        cancelPickedSubtitle()
         guard mpv != nil else { return }
         noteTrackSwitch()
         removeExternalSubtitleTracks()
@@ -1118,6 +1180,7 @@ final class MPVPlayerViewController: UIViewController {
 
     func removeExternalSubtitlesAndSelect(_ trackId: Int) {
         pendingSubtitleUrl = nil
+        cancelPickedSubtitle()
         guard mpv != nil else { return }
         noteTrackSwitch()
         removeExternalSubtitleTracks()
@@ -1234,7 +1297,16 @@ final class MPVPlayerViewController: UIViewController {
         deactivateAudioSession()
         guard let ctx = mpv else { return }
         mpv = nil  // nil first so event loop stops reading
-        mpv_terminate_destroy(ctx)
+        mpv_set_wakeup_callback(ctx, nil, nil)
+        var paused: CInt = 1
+        mpv_set_property(ctx, "pause", MPV_FORMAT_FLAG, &paused)
+        waitingTrackAdds = []
+        // After an event loop that is still reading from it, and with the layer it draws to alive.
+        let layer = metalLayer
+        eventQueue.async {
+            mpv_terminate_destroy(ctx)
+            withExtendedLifetime(layer) {}
+        }
     }
 
     private func activateAudioSessionForPlayback() {
@@ -1551,7 +1623,7 @@ final class MPVPlayerViewController: UIViewController {
                         self.isFileLoaded = true
                         let subtitles = self.startupSubtitles
                         self.startupSubtitles = []
-                        subtitles.forEach { self.addSubtitle($0, mode: "auto") }
+                        subtitles.forEach { self.addStartupSubtitle($0) }
                         if let url = self.pendingSubtitleUrl {
                             self.pendingSubtitleUrl = nil
                             self.addSubtitleUrl(url)
@@ -1576,6 +1648,10 @@ final class MPVPlayerViewController: UIViewController {
                             print("[MPV] End file error: \(errorText)")
                         }
                     }
+                case MPV_EVENT_COMMAND_REPLY:
+                    let id = eventPtr.pointee.reply_userdata
+                    let status = eventPtr.pointee.error
+                    DispatchQueue.main.async { self.trackAddFinished(id, status: status) }
                 case MPV_EVENT_SHUTDOWN:
                     return
                 case MPV_EVENT_LOG_MESSAGE:
@@ -1597,17 +1673,14 @@ final class MPVPlayerViewController: UIViewController {
 
     private func command(_ command: String, args: [String?] = [], checkForErrors: Bool = true) {
         guard mpv != nil else { return }
-        var cargs = makeCArgs(command, args).map { $0.flatMap { UnsafePointer<CChar>(strdup($0)) } }
-        defer { for ptr in cargs where ptr != nil { free(UnsafeMutablePointer(mutating: ptr!)) } }
-        let ret = mpv_command(mpv, &cargs)
+        let ret = withCArgs([command] + args) { mpv_command(mpv, $0) }
         if checkForErrors { checkError(ret) }
     }
 
-    private func makeCArgs(_ command: String, _ args: [String?]) -> [String?] {
-        var strArgs = args
-        strArgs.insert(command, at: 0)
-        strArgs.append(nil)
-        return strArgs
+    private func withCArgs(_ args: [String?], _ body: (UnsafeMutablePointer<UnsafePointer<CChar>?>) -> CInt) -> CInt {
+        var cargs = (args + [nil]).map { $0.flatMap { UnsafePointer<CChar>(strdup($0)) } }
+        defer { for ptr in cargs where ptr != nil { free(UnsafeMutablePointer(mutating: ptr!)) } }
+        return cargs.withUnsafeMutableBufferPointer { body($0.baseAddress!) }
     }
 
     private func getDouble(_ name: String) -> Double {

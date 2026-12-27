@@ -9,6 +9,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.nuvio.app.features.audiosync.AudioSyncFallback
 import com.nuvio.app.features.audiosync.AudioSyncSettings
 import com.nuvio.app.features.player.PlayerEngineController
+import com.nuvio.app.features.player.PlayerSystemControlSource
 import com.nuvio.app.features.player.PlayerSubtitleUtils
 import com.nuvio.app.features.player.SidecarSubtitleController
 import com.nuvio.app.features.player.addonSubtitleTrackId
@@ -59,8 +60,8 @@ internal class AutoSyncPlayerCoordinator(
     private var audioFallback: AudioSyncFallback? = null
     private var overrides: Map<String, AutoSyncOverride> = emptyMap()
 
-    fun wrap(controller: PlayerEngineController): PlayerEngineController =
-        AutoSyncPlayerEngineController(controller, this)
+    fun wrap(systemControls: PlayerSystemControlSource, controller: PlayerEngineController): PlayerEngineController =
+        object : AutoSyncPlayerEngineController(controller, this), PlayerSystemControlSource by systemControls {}
 
     fun setContent(contentType: String?, videoId: String?, filename: String? = null) {
         this.contentType = contentType

@@ -16,7 +16,7 @@ internal fun decodeMdbListWatched(body: String): MdbListPage<MdbListWatchedRecor
                 val parent = if (type in setOf(MdbListItemType.SEASON, MdbListItemType.EPISODE)) {
                     row.objectValue("show") ?: target.objectValue("show") ?: throw MdbListDecodingException()
                 } else target
-                val media = decodeMdbListMedia(parent)
+                val media = decodeMdbListMediaOrNull(parent) ?: return@forEach
                 watchedRecord(type, row, target, media)?.let(::add)
                 if (type == MdbListItemType.SHOW) addAll(nestedEpisodes(row, media))
             }
