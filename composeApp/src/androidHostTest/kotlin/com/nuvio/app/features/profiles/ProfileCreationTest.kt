@@ -11,6 +11,19 @@ import com.nuvio.app.core.network.ServerConfiguration
 import com.nuvio.app.core.network.ServerConfigurationRepository
 import com.nuvio.app.core.network.ServerConfigurationStorage
 import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.storage.PlatformLocalAccountDataCleaner
+import com.nuvio.app.features.downloads.DownloadsLiveStatusPlatform
+import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
+import com.nuvio.app.features.downloads.DownloadsStorage
+import com.nuvio.app.features.mdblist.PlatformMdbListAuthPersistence
+import com.nuvio.app.features.mdblist.PlatformMdbListSyncStorage
+import com.nuvio.app.features.servers.ServerStorage
+import com.nuvio.app.features.simkl.SimklAuthStorage
+import com.nuvio.app.features.simkl.SimklSyncStorage
+import com.nuvio.app.features.trakt.TraktAuthStorage
+import com.nuvio.app.features.trakt.TraktLibraryStorage
+import com.nuvio.app.features.trakt.TraktSyncStorage
+import com.nuvio.app.features.usenet.UsenetPlatform
 import com.russhwolf.settings.SettingsInitializer
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -97,6 +110,21 @@ class ProfileCreationTest {
     }
 
     @Test
+    fun withoutAnAccountTheFirstProfileIsTheMainOne() = withTestAccount { _ ->
+        AuthRepository.prepareForServerSwitch().getOrThrow()
+        ProfileRepository.clearInMemory()
+        ProfileStorage.savePayload("")
+        AuthRepository.signInAnonymously()
+
+        ProfileRepository.createProfile(name = "First", avatarColorHex = "#43A047")
+        ProfileRepository.createProfile(name = "Second", avatarColorHex = "#43A047")
+
+        val state = ProfileRepository.state.value
+        assertEquals(listOf(1 to "First", 2 to "Second"), state.profiles.map { it.profileIndex to it.name })
+        assertEquals(1, state.activeProfile?.profileIndex)
+    }
+
+    @Test
     fun creationReportsTheLimitWhenAnotherDeviceFillsTheLastSlot() {
         val profiles = (1..MAX_PROFILES).map { index ->
             PrimaryProfile.copy(profileIndex = index, name = "Viewer $index")
@@ -147,6 +175,21 @@ class ProfileCreationTest {
         AuthStorage.initialize(context)
         ProfileStorage.initialize(context)
         ServerConfigurationStorage.initialize(context)
+        // A new profile's number is cleared everywhere first.
+        ProfilePinCacheStorage.initialize(context)
+        TraktAuthStorage.initialize(context)
+        TraktLibraryStorage.initialize(context)
+        TraktSyncStorage.initialize(context)
+        PlatformMdbListAuthPersistence.initialize(context)
+        ServerStorage.initialize(context)
+        PlatformMdbListSyncStorage.initialize(context)
+        SimklAuthStorage.initialize(context)
+        SimklSyncStorage.initialize(context)
+        UsenetPlatform.initialize(context)
+        DownloadsStorage.initialize(context)
+        DownloadsPlatformDownloader.initialize(context)
+        DownloadsLiveStatusPlatform.initialize(context)
+        PlatformLocalAccountDataCleaner.initialize(context)
         ProfileStorage.savePayload("")
         ProfileRepository.clearInMemory()
 

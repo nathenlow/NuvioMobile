@@ -283,11 +283,13 @@ object ProfileRepository {
         if (existing == null) return@withLock ProfileCreationResult.Failed
         val occupiedIndexes = existing.map { it.profileIndex }.toSet()
         val freeIndexes = (1..MAX_PROFILES).filter { it !in occupiedIndexes }
-        // The number of a profile that was just deleted may still be in use on screen.
-        val nextIndex = freeIndexes.firstOrNull { it != activeProfileIndex } ?: freeIndexes.firstOrNull()
+        // Number 1 is the main profile, so the first one made gets it. Otherwise avoid the active number:
+        // a profile that was just deleted may still be in use on screen.
+        val nextIndex = freeIndexes.firstOrNull { it == 1 || it != activeProfileIndex } ?: freeIndexes.firstOrNull()
             ?: return@withLock ProfileCreationResult.LimitReached
-        // Whoever had this number before may have been deleted on another device.
-        LocalAccountDataCleaner.wipeProfile(nextIndex)
+        // Whoever had this number before may have been deleted on another device. The main profile can't
+        // be deleted, and what was set up before there was any profile belongs to it.
+        if (nextIndex != 1) LocalAccountDataCleaner.wipeProfile(nextIndex)
 
         val allPayloads = existing.map { profile ->
             ProfilePushPayload(
