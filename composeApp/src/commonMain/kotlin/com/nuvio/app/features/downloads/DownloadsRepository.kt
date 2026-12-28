@@ -137,7 +137,7 @@ object DownloadsRepository {
             it.id to if (it.sizeKnown) it.freeBytes - DOWNLOAD_SPACE_MARGIN_BYTES else Long.MAX_VALUE
         }.toMutableMap()
         waiting.forEach { item ->
-            val volumeId = DownloadsPlatformDownloader.storageVolumeIdOf(item) ?: "internal"
+            val volumeId = DownloadsPlatformDownloader.storageVolumeIdOf(item) ?: item.chosenStorageId ?: "internal"
             val room = budget[volumeId] ?: return@forEach
             val needed = item.totalBytes?.let { (it - item.downloadedBytes).coerceAtLeast(0L) } ?: 1L
             if (needed > room) return@forEach
@@ -252,6 +252,7 @@ object DownloadsRepository {
             episodeTitle = item.episodeTitle,
             episodeThumbnail = item.episodeThumbnail,
             stream = stream,
+            targetVolumeId = item.chosenStorageId,
         )
 
     fun enqueueFromStream(
@@ -388,6 +389,7 @@ object DownloadsRepository {
             episodeOverview = episodeVideo?.overview?.takeIf { it.isNotBlank() },
             driveId = driveId.takeIf { DownloadsPlatformDownloader.writesToDrive },
             moveToDriveId = driveId.takeUnless { DownloadsPlatformDownloader.writesToDrive },
+            chosenStorageId = targetVolumeId,
         )
 
         // New downloads join the end of the active ones, so a batch keeps the order it was queued in.

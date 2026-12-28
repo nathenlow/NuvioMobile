@@ -71,6 +71,25 @@ class DownloadsDriveTest {
     }
 }
 
+class EffectiveStorageTest {
+    private fun volume(id: String) =
+        DownloadStorageVolume(id = id, label = id, removable = id != "internal", freeBytes = 1L, totalBytes = 2L)
+
+    private val volumes = listOf(volume("internal"), volume("volume:sd"))
+
+    @Test
+    fun followsTheSettingUntilAStorageIsChosen() {
+        assertEquals("volume:sd", effectiveStorageId(null, volumes, settingId = "volume:sd"))
+        assertEquals("internal", effectiveStorageId("internal", volumes, settingId = "volume:sd"))
+    }
+
+    @Test
+    fun aChosenDriveStaysChosenWhileUnpluggedButAMissingCardDoesNot() {
+        assertEquals("drive:x", effectiveStorageId("drive:x", volumes, settingId = "internal"))
+        assertEquals("internal", effectiveStorageId("volume:gone", volumes, settingId = "internal"))
+    }
+}
+
 class DownloadSpaceTest {
     @Test
     fun unknownSizesAreTakenToBeLikeTheKnownOnes() {

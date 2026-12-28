@@ -176,7 +176,7 @@ internal actual object DownloadsPlatformDownloader {
                 ?: error("That storage is not connected")
             check(target.directory.isDirectory || target.directory.mkdirs()) { "Cannot create the downloads folder" }
             val video = item.localFileUri?.toLocalFileOrNull()?.takeIf { it.exists() }
-            val sourceDir = video?.parentFile ?: AndroidDownloadStorage.directoryFor(context, item.fileName)
+            val sourceDir = video?.parentFile ?: AndroidDownloadStorage.directoryFor(context, item)
             if (sourceDir.canonicalPath == target.directory.canonicalPath) return@withContext item
             moveDownloadFiles(item.fileName, sourceDir, target.directory, onBytes)
             val moved = File(target.directory, item.fileName)

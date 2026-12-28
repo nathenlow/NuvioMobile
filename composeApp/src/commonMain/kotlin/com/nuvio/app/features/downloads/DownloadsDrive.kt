@@ -84,6 +84,7 @@ internal fun encodeDriveRecord(item: DownloadItem): String = driveRecordJson.enc
         localFileUri = null,
         driveId = null,
         moveToDriveId = null,
+        chosenStorageId = null,
     ),
 )
 

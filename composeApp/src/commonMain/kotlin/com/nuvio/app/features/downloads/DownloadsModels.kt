@@ -71,6 +71,8 @@ data class DownloadItem(
     val waitingForSpace: Boolean = false,
     /** A drive this download is moved to once it has finished, where it cannot be written there directly. */
     val moveToDriveId: String? = null,
+    /** The storage the user chose for this download alone; null when it follows the setting. */
+    val chosenStorageId: String? = null,
 ) {
     val isEpisode: Boolean
         get() = seasonNumber != null && episodeNumber != null

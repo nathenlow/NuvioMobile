@@ -83,7 +83,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
             .filter {
                 it.item.fileName != transfer.item.fileName && it.item.status == DownloadStatus.Downloading &&
                     !it.queued && it.item.driveId == transfer.item.driveId &&
-                    (it.item.driveId != null || AndroidDownloadStorage.directoryFor(context, it.item.fileName) == directory)
+                    (it.item.driveId != null || AndroidDownloadStorage.directoryFor(context, it.item) == directory)
             }
             .sumOf { other -> other.item.totalBytes?.let { (it - other.item.downloadedBytes).coerceAtLeast(0L) } ?: 0L }
 
@@ -313,7 +313,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val fileName = transfer.item.fileName
         if (!isActive(transfer)) return@withLock false
         // A download continues where it started, even if the chosen storage changed since.
-        val directory = AndroidDownloadStorage.directoryFor(context, fileName)
+        val directory = AndroidDownloadStorage.directoryFor(context, transfer.item)
         val driveId = transfer.item.driveId
         val drive = driveId?.let { DownloadsDrive.root(context, it) }
         if (driveId != null && drive == null) {

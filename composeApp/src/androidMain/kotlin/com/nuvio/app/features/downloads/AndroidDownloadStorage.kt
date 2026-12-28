@@ -52,19 +52,23 @@ internal object AndroidDownloadStorage {
         return result
     }
 
-    /** The volume new downloads go to; the private storage when the chosen one is not connected. */
-    fun currentVolume(context: Context): AndroidStorageVolume {
+    /**
+     * The volume new downloads go to: [chosenId] when one was chosen for the download, otherwise the
+     * setting's. The private storage when that one is not connected.
+     */
+    fun currentVolume(context: Context, chosenId: String? = null): AndroidStorageVolume {
         val all = volumes(context)
-        val wanted = DownloadsStorage.loadStorageVolumeId() ?: INTERNAL_ID
+        val wanted = chosenId ?: DownloadsStorage.loadStorageVolumeId() ?: INTERNAL_ID
         return all.firstOrNull { it.id == wanted } ?: all.first()
     }
 
     /**
      * The folder a download's files are in. A download keeps working where it started even after the
-     * chosen storage changes; new ones go to the current volume.
+     * chosen storage changes; new ones go to the storage chosen for them, or the current volume.
      */
-    fun directoryFor(context: Context, fileName: String): File {
-        val current = currentVolume(context)
+    fun directoryFor(context: Context, item: DownloadItem): File {
+        val fileName = item.fileName
+        val current = currentVolume(context, item.chosenStorageId)
         val ordered = listOf(current) + volumes(context).filter { it.id != current.id }
         return ordered.map { it.directory }.firstOrNull { directory ->
             File(directory, "$fileName.part").exists() || File(directory, fileName).exists()
