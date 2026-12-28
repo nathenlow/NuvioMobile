@@ -2,6 +2,7 @@ package com.nuvio.app.features.addons
 
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
+import com.nuvio.app.core.auth.AuthStorage
 import com.nuvio.app.core.auth.userId
 import com.nuvio.app.core.network.ServerConfigurationRepository
 import com.nuvio.app.core.network.SupabaseProvider
@@ -76,8 +77,20 @@ internal data class AddonAccount(val userId: String, val server: String)
 internal fun shouldPushAddonsToServer(authState: AuthState): Boolean =
     authState is AuthState.Authenticated && !authState.isAnonymous && authState.userId.isNotBlank()
 
+/** Whether the server would answer as the account now. Without a session it answers with an empty list. */
+internal fun canSyncAddons(): Boolean = shouldPushAddonsToServer(AuthRepository.state.value)
+
+/**
+ * Whose add-ons these are; null for a guest. While the saved session is still being restored, on a
+ * cold start or a return to the app, that is the account the profiles on this device belong to.
+ */
 internal fun currentAddonAccount(): AddonAccount? {
-    val userId = AuthRepository.state.value.takeIf(::shouldPushAddonsToServer)?.userId ?: return null
+    val state = AuthRepository.state.value
+    val userId = when {
+        shouldPushAddonsToServer(state) -> state.userId
+        state == AuthState.Loading && AuthStorage.loadAnonymousUserId() == null -> ProfileRepository.loadedCacheForUserId
+        else -> null
+    } ?: return null
     return AddonAccount(userId, ServerConfigurationRepository.active.value.backendUrl)
 }
 
@@ -131,7 +144,7 @@ internal class AddonSync(val profileId: Int, val account: AddonAccount?) {
             put("p_addons", json.encodeToJsonElement(ordered))
             putSyncOriginClientId()
         }
-        if (account == null || account != currentAddonAccount() || ProfileRepository.activeProfileId != profileId) {
+        if (!canSyncAddons() || account != currentAddonAccount() || ProfileRepository.activeProfileId != profileId) {
             return false
         }
         SupabaseProvider.client.postgrest.rpc("sync_push_addons", params)

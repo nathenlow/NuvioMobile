@@ -53,6 +53,7 @@ class AddonSyncTest {
     @Volatile private var remote = emptyList<AddonRow>()
     @Volatile private var holdRead = CountDownLatch(0)
     @Volatile private var holdWrite = CountDownLatch(0)
+    @Volatile private var holdSession = CountDownLatch(0)
     @Volatile private var failRead = false
     @Volatile private var failWrite = false
     @Volatile private var total: Int? = null
@@ -73,7 +74,10 @@ class AddonSyncTest {
                 "/auth/v1/token" -> response(
                     """{"access_token":"test-access","refresh_token":"test-refresh","expires_in":3600,"token_type":"bearer","user":$user}""",
                 )
-                "/auth/v1/user" -> response(user)
+                "/auth/v1/user" -> {
+                    check(holdSession.await(10, TimeUnit.SECONDS))
+                    response(user)
+                }
                 "/rest/v1/addons" -> {
                     val rows = remote
                     val profile = request.requestUrl!!.queryParameter("profile_id")!!.removePrefix("eq.").toInt()
@@ -120,6 +124,7 @@ class AddonSyncTest {
 
     @After
     fun tearDown(): Unit = runBlocking {
+        holdSession.countDown()
         holdRead.countDown()
         holdWrite.countDown()
         AddonRepository.clearLocalState()
@@ -272,6 +277,35 @@ class AddonSyncTest {
         ProfileRepository.selectProfile(1)
         AddonRepository.pullFromServer(1)
         assertEquals((2..74).map(::url), nextWrite().map { it.url })
+    }
+
+    @Test
+    fun restoringTheSessionKeepsTheListAndQueuesEditsForIt(): Unit = runBlocking {
+        ProfileRepository.ensureLoaded(id)
+        remote = remote.take(3)
+        initialize(*remote.map { it.url }.toTypedArray())
+        AddonRepository.pullFromServer(1)
+        assertEquals(1, reads.poll(5, TimeUnit.SECONDS))
+        val manifest = AddonManifest(id = "asked", name = "Asked", description = "", version = "1", resources = emptyList(), types = emptyList(), transportUrl = url(9))
+        AddonRepository.requestTrackingConsent(manifest)
+
+        holdSession = CountDownLatch(1)
+        AuthRepository.reinitialize()
+        withTimeout(5000) { AuthRepository.state.first { it is AuthState.Loading } }
+        AddonRepository.initialize()
+        assertEquals(3, AddonRepository.uiState.value.addons.size)
+        assertEquals(manifest, AddonRepository.pendingTrackingConsent.value)
+        AddonRepository.removeAddon(url(1))
+        AddonRepository.pullFromServer(1)
+        assertNull(reads.poll(800, TimeUnit.MILLISECONDS))
+        assertTrue(writes.isEmpty())
+        assertEquals(listOf(url(2), url(3)), AddonStorage.loadInstalledAddonUrls(1))
+
+        holdSession.countDown()
+        withTimeout(5000) { AuthRepository.state.first { it is AuthState.Authenticated } }
+        AddonRepository.pullFromServer(1)
+        assertEquals(listOf(url(2), url(3)), nextWrite().map { it.url })
+        waitForAcknowledgement()
     }
 
     private fun initialize(vararg urls: String) {

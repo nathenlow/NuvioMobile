@@ -70,6 +70,8 @@ object AddonRepository {
 
     fun clearLocalState() = synchronized(stateLock) {
         reset(AddonSync(1, null))
+        _pendingTrackingConsent.value = null
+        _pendingLinkInstall.value = null
     }
 
     private fun reset(target: AddonSync) {
@@ -79,7 +81,6 @@ object AddonRepository {
         sync = target
         initialized = false
         _uiState.value = AddonsUiState()
-        _pendingTrackingConsent.value = null
     }
 
     private fun selectSync(profileId: Int) {
@@ -93,6 +94,8 @@ object AddonRepository {
         target === sync && target.account == currentAddonAccount() &&
             target.profileId == resolveEffectiveProfileId(ProfileRepository.activeProfileId)
 
+    private fun canSync(target: AddonSync): Boolean = isCurrent(target) && canSyncAddons()
+
     suspend fun pullFromServer(profileId: Int) {
         val target = synchronized(stateLock) {
             if (profileId != ProfileRepository.activeProfileId) return
@@ -104,12 +107,13 @@ object AddonRepository {
 
     private suspend fun syncAddons(target: AddonSync, pendingOnly: Boolean): Unit = syncMutex.withLock {
         synchronized(stateLock) {
-            if (!isCurrent(target) || (pendingOnly && target.pending.isEmpty())) return
+            if (!canSync(target) || (pendingOnly && target.pending.isEmpty())) return
         }
         val remote = target.pull()
         currentCoroutineContext().ensureActive()
         val (rows, count) = synchronized(stateLock) {
-            if (!isCurrent(target)) return
+            // Without a session by now, an empty answer says nothing about the account.
+            if (!canSync(target)) return
             val edits = target.pending
             val merged = remote.applyEdits(edits)
             applyRows(merged)
@@ -303,7 +307,7 @@ object AddonRepository {
      */
     suspend fun refreshAllProfiles(): AddonReloadResult {
         val activeUrls = _uiState.value.addons.map { it.manifestUrl }.toSet()
-        val signedIn = currentAddonAccount() != null
+        val signedIn = canSyncAddons()
         val serverUrls = if (!signedIn) null else runCatchingUnlessCancelled {
             SupabaseProvider.client.postgrest
                 .from("addons")

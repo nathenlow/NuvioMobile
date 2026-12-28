@@ -86,7 +86,8 @@ object ProfileRepository {
     val state: StateFlow<ProfileState> = _state.asStateFlow()
 
     private var activeProfileIndex: Int = 1
-    private var loadedCacheForUserId: String? = null
+    var loadedCacheForUserId: String? = null
+        private set
 
     val activeProfileId: Int get() = activeProfileIndex
 
