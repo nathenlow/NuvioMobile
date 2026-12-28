@@ -41,12 +41,11 @@ internal data class DownloadRoom(val volume: DownloadStorageVolume?, val free: L
 
 /** The room on a storage, less what is already waiting to be written to it. */
 internal fun downloadRoom(volumeId: String): DownloadRoom {
-    val volume = DownloadsRepository.storageVolumes().firstOrNull { it.id == volumeId }
-        ?: return DownloadRoom(null, 0L)
+    val volumes = DownloadsRepository.storageVolumes()
+    val volume = volumes.firstOrNull { it.id == volumeId } ?: return DownloadRoom(null, 0L)
+    val connected = volumes.mapTo(hashSetOf()) { it.id }
     val unfinished = DownloadsRepository.uiState.value.items.filter {
-        it.status != DownloadStatus.Completed && DownloadsRepository.storageVolumeIdOf(it).let { id ->
-            (id ?: it.driveId ?: it.chosenStorageId ?: "internal") == volumeId
-        }
+        it.status != DownloadStatus.Completed && DownloadsRepository.storageBoundFor(it, connected) == volumeId
     }
     val pending = estimateDownloadSizes(unfinished.map { it.totalBytes })
         .zip(unfinished)

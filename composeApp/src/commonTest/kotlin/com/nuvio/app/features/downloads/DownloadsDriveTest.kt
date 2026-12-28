@@ -88,6 +88,12 @@ class EffectiveStorageTest {
         assertEquals("drive:x", effectiveStorageId("drive:x", volumes, settingId = "internal"))
         assertEquals("internal", effectiveStorageId("volume:gone", volumes, settingId = "internal"))
     }
+
+    @Test
+    fun aChosenCardIsStillChosenOnceItIsListedAsADrive() {
+        val listed = listOf(volume("internal"), volume("drive:sd"))
+        assertEquals("drive:sd", effectiveStorageId("volume:sd", listed, settingId = "internal"))
+    }
 }
 
 class DownloadSpaceTest {

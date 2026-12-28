@@ -124,8 +124,10 @@ internal actual object DownloadsPlatformDownloader {
         val context = appContext ?: return emptyList()
         val drives = DownloadsDrive.state.value.drives
         // An SD card with an allowed folder is listed once, unless downloads are still in the app's folder on it.
+        // The one new downloads go to is always listed.
+        val setting = DownloadsStorage.loadStorageVolumeId()
         val folders = AndroidDownloadStorage.volumes(context).filterNot { volume ->
-            drives.any { volume.id == "volume:" + driveUuid(it.id) } && volume.directory.list().isNullOrEmpty()
+            volume.id != setting && drives.any { volume.id == "volume:" + driveUuid(it.id) } && volume.directory.list().isNullOrEmpty()
         }
         return drives + folders.map {
             DownloadStorageVolume(

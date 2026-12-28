@@ -396,7 +396,8 @@ fun StreamsScreen(
                         episodeTitle = episodeTitle,
                         episodeThumbnail = episodeThumbnail,
                         stream = downloadStream,
-                        targetVolumeId = targetVolumeId,
+                        // Going on with the setting's storage is not a choice of its own.
+                        targetVolumeId = targetVolumeId?.takeIf { it != DownloadsRepository.selectedStorageVolumeId() },
                     )
                     NuvioToastController.show(result.toastMessage())
                 }

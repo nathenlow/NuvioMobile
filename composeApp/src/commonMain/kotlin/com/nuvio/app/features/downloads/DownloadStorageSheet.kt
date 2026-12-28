@@ -248,7 +248,11 @@ private fun StorageRows(
  * chosen while it is unplugged, as its downloads wait for it; another storage that is gone does not.
  */
 internal fun effectiveStorageId(chosenId: String?, volumes: List<DownloadStorageVolume>, settingId: String): String =
-    chosenId?.takeIf { id -> isDriveVolumeId(id) || volumes.any { it.id == id } } ?: settingId
+    listOfNotNull(chosenId, chosenId?.let(::sameCardAsDrive))
+        .firstOrNull { id -> isDriveVolumeId(chosenId) || volumes.any { it.id == id } } ?: settingId
+
+/** An SD card is listed as a drive instead once the user allows a folder on it. */
+private fun sameCardAsDrive(volumeId: String): String = driveVolumeId(volumeId.removePrefix("volume:"))
 
 /** Pick where one page's downloads are saved. The setting stays as it is. */
 @OptIn(ExperimentalMaterial3Api::class)

@@ -93,8 +93,11 @@ fun BulkDownloadScreen(
     val chosenStorageId by session.chosenStorageId.collectAsStateWithLifecycle()
     val driveState by DownloadsDrive.state.collectAsStateWithLifecycle()
     // Read again each time the sheet closes, as an SD card may have been connected or removed.
-    val volumes = remember(driveState, showStorage, downloads.items.size) { DownloadsRepository.storageVolumes() }
-    val storageId = effectiveStorageId(chosenStorageId, volumes, DownloadsRepository.selectedStorageVolumeId())
+    var volumes by remember(driveState, showStorage, downloads.items.size) {
+        mutableStateOf(DownloadsRepository.storageVolumes())
+    }
+    val settingId = remember(volumes) { DownloadsRepository.selectedStorageVolumeId() }
+    val storageId = effectiveStorageId(chosenStorageId, volumes, settingId)
     val storage = volumes.firstOrNull { it.id == storageId }
     val noSmallerMessage = stringResource(Res.string.downloads_space_no_smaller)
     val title by session.title.collectAsStateWithLifecycle()
@@ -129,13 +132,17 @@ fun BulkDownloadScreen(
 
     fun queue(videoIds: Collection<String>, targets: Map<String, String>? = null) {
         if (queuing || videoIds.isEmpty()) return
-        if (targets == null && needsSpacePrompt(spaceRequests(videoIds), storageId)) {
+        // A card can be pulled without any of the above changing, so look again.
+        volumes = DownloadsRepository.storageVolumes()
+        val setting = DownloadsRepository.selectedStorageVolumeId()
+        val target = effectiveStorageId(chosenStorageId, volumes, setting)
+        if (targets == null && needsSpacePrompt(spaceRequests(videoIds), target)) {
             spaceFor = videoIds.toSet()
             return
         }
         // Without a choice on this page the downloads follow the setting.
-        val chosen = storageId.takeIf { chosenStorageId != null }
-        session.queue(videoIds, targets ?: chosen?.let { id -> videoIds.associateWith { id } }.orEmpty())
+        val all = targets ?: videoIds.associateWith { target }
+        session.queue(videoIds, if (chosenStorageId == null) all.filterValues { it != setting } else all)
     }
 
     NuvioScreen {
@@ -170,8 +177,12 @@ fun BulkDownloadScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             text = request.scopeLabel,
                             style = MaterialTheme.typography.titleMedium,
@@ -184,7 +195,11 @@ fun BulkDownloadScreen(
                         )
                     }
                     if (volumes.size > 1 || storage == null || DownloadsDrive.supported) {
-                        StoragePill(storage = storage, onClick = { showStorage = true })
+                        StoragePill(
+                            storage = storage,
+                            onClick = { showStorage = true },
+                            modifier = Modifier.weight(1f, fill = false).padding(start = 12.dp),
+                        )
                     }
                 }
                 val known = title
@@ -367,13 +382,13 @@ fun BulkDownloadScreen(
 
 /** Names where the downloads will be saved; null is a chosen drive that is not connected. */
 @Composable
-private fun StoragePill(storage: DownloadStorageVolume?, onClick: () -> Unit) {
+private fun StoragePill(storage: DownloadStorageVolume?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 12.dp),
+        modifier = modifier,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),

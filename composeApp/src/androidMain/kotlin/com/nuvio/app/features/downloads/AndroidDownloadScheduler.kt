@@ -248,7 +248,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
             pause(item.fileName)
             transfer = store.get(item.fileName) ?: transfer
         }
-        return transfer.item
+        // The list also knows when the storage chosen for it was given up by a move.
+        return transfer.item.copy(chosenStorageId = item.chosenStorageId)
     }
 
     fun pause(fileName: String, withAll: Boolean = false) {

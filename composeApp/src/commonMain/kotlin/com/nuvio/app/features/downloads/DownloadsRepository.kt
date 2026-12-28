@@ -137,7 +137,7 @@ object DownloadsRepository {
             it.id to if (it.sizeKnown) it.freeBytes - DOWNLOAD_SPACE_MARGIN_BYTES else Long.MAX_VALUE
         }.toMutableMap()
         waiting.forEach { item ->
-            val volumeId = DownloadsPlatformDownloader.storageVolumeIdOf(item) ?: item.chosenStorageId ?: "internal"
+            val volumeId = storageBoundFor(item, budget.keys)
             val room = budget[volumeId] ?: return@forEach
             val needed = item.totalBytes?.let { (it - item.downloadedBytes).coerceAtLeast(0L) } ?: 1L
             if (needed > room) return@forEach
@@ -593,6 +593,15 @@ object DownloadsRepository {
         DownloadsPlatformDownloader.selectStorageVolume(volumeId)
     }
 
+    /**
+     * The storage an unfinished download is written to, also before it has a file: the one it was chosen
+     * for or the setting's, and the device's own when that one is not among the [connected] ones.
+     */
+    internal fun storageBoundFor(item: DownloadItem, connected: Set<String>): String =
+        storageVolumeIdOf(item)
+            ?: (item.chosenStorageId ?: selectedStorageVolumeId()).takeIf { it in connected && !isDriveVolumeId(it) }
+            ?: "internal"
+
     fun storageVolumeIdOf(item: DownloadItem): String? = DownloadsPlatformDownloader.storageVolumeIdOf(item)
 
     /** Downloads whose files are not on [volumeId]. */
@@ -689,6 +698,7 @@ object DownloadsRepository {
                 }
                 _storageMigration.update { it.copy(doneItems = it.doneItems + 1) }
             }
+            if (ids == null && !isDriveVolumeId(volumeId)) forgetChosenStorage()
         } finally {
             // Even when stopped part-way, point finished downloads at the files where they are now.
             withContext(NonCancellable) {
@@ -703,6 +713,18 @@ object DownloadsRepository {
             }
         }
         return StorageMoveResult.Done(moved = moved, failed = failed)
+    }
+
+    /** After everything was moved to the setting's storage, the unfinished downloads follow the setting too. */
+    private fun forgetChosenStorage(): Unit = locked {
+        val updated = _uiState.value.items.map { item ->
+            val onDevice = item.driveId == null && item.moveToDriveId == null
+            if (item.status != DownloadStatus.Completed && onDevice) item.copy(chosenStorageId = null) else item
+        }
+        if (updated != _uiState.value.items) {
+            publish(updated)
+            persist()
+        }
     }
 
     /** Removes the copy a move made of a download that the user deleted meanwhile. */
