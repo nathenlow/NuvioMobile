@@ -307,11 +307,13 @@ internal actual object DownloadsDrive {
 
     /** Deletes what an unfinished download left on any connected drive. */
     fun deletePartial(context: Context, fileName: String) {
-        roots(context).forEach { root ->
-            runCatching {
-                val folder = DriveFolder(context, root.tree)
-                folder.find(folder.root, "$fileName.part")?.let { folder.delete(it.uri) }
-            }
+        roots(context).forEach { root -> deletePartial(context, fileName, root) }
+    }
+
+    fun deletePartial(context: Context, fileName: String, root: DriveRoot) {
+        runCatching {
+            val folder = DriveFolder(context, root.tree)
+            folder.find(folder.root, "$fileName.part")?.let { folder.delete(it.uri) }
         }
     }
 

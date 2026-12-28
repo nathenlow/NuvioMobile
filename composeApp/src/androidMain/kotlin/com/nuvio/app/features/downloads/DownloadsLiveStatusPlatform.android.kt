@@ -91,7 +91,7 @@ internal actual object DownloadsLiveStatusPlatform {
         when {
             downloading.isNotEmpty() -> {
                 val current = firstDownloading(downloading)
-                val key = "d|${current.id}|${progressPercent(current)}|${downloading.size}"
+                val key = "d|${current.id}|${progressPercent(current)}|${downloading.size}|${allRefused(downloading)}"
                 if (key != lastQueueState) {
                     lastQueueState = key
                     manager.notify(queueNotificationId, buildDownloading(context, downloading, current))
@@ -116,9 +116,16 @@ internal actual object DownloadsLiveStatusPlatform {
     private fun firstDownloading(downloading: List<DownloadItem>): DownloadItem =
         downloading.minWith(compareBy<DownloadItem>({ it.createdAtEpochMs }, { it.id }))
 
+    /** Android did not let any of them start with the app out of sight, so they wait until it is opened. */
+    private fun allRefused(downloading: List<DownloadItem>): Boolean =
+        downloading.all { DownloadsPlatformDownloader.isQueued(it.fileName) } &&
+            DownloadsPlatformDownloader.managedTransfers().none { it.item.status == DownloadStatus.Downloading && !it.queued }
+
     private fun buildDownloading(context: Context, downloading: List<DownloadItem>, current: DownloadItem): android.app.Notification {
         val percent = progressPercent(current)
-        val progressText = if (percent <= 0) {
+        val progressText = if (allRefused(downloading)) {
+            runBlocking { getString(Res.string.downloads_storage_move_paused) }
+        } else if (percent <= 0) {
             runBlocking { getString(Res.string.downloads_notification_downloading) }
         } else {
             runBlocking { getString(Res.string.downloads_notification_progress, percent) }

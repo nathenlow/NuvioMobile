@@ -18,8 +18,28 @@ usenet_engine_checksum=95110b24042b505b1a6fd5c3d228c584d5755eccffdf5a8ca4726358a
 usenet_engine_repository="${NUVIO_USENET_ENGINE_REPOSITORY:-NuvioMedia/nuvio-usenet-engine}"
 usenet_framework="${repository_root}/../nuvio-usenet-engine/build/ios/NuvioUsenet.xcframework"
 
+# The copies next to the checkout are shared by its worktrees and can be from an older release than this one
+# needs, so each has a stamp with its checksum. One without a stamp is replaced too.
+is_current() {
+    local framework="$1" checksum="$2"
+    [[ -f "${framework}/Info.plist" && "$(cat "${framework}.checksum" 2>/dev/null)" == "${checksum}" ]]
+}
+
+install_framework() {
+    local source="$1" framework="$2" checksum="$3"
+    mkdir -p "$(dirname "${framework}")"
+    if [[ -e "${framework}" ]]; then
+        local previous
+        previous="${framework}.previous-$(date +%Y%m%d%H%M%S)"
+        mv "${framework}" "${previous}"
+        echo "Kept the previous copy at ${previous}"
+    fi
+    ditto "${source}" "${framework}"
+    printf '%s\n' "${checksum}" > "${framework}.checksum"
+}
+
 prepare_usenet_engine() {
-    if [[ -f "${usenet_framework}/Info.plist" ]]; then
+    if is_current "${usenet_framework}" "${usenet_engine_checksum}"; then
         return 0
     fi
     local temporary
@@ -37,14 +57,15 @@ prepare_usenet_engine() {
         rm -rf "${temporary}"
         return 1
     fi
-    mkdir -p "$(dirname "${usenet_framework}")"
-    ditto "${temporary}/extracted/NuvioUsenet.xcframework" "${usenet_framework}"
+    install_framework "${temporary}/extracted/NuvioUsenet.xcframework" "${usenet_framework}" "${usenet_engine_checksum}"
     rm -rf "${temporary}"
 }
 
 prepare_usenet_engine
 
-if [[ -f "${engine_framework}/Info.plist" ]]; then
+# Set NUVIO_ENGINE_ROOT to use an engine that was built locally.
+if [[ -n "${NUVIO_ENGINE_ROOT:-}" && -f "${engine_framework}/Info.plist" ]] ||
+    is_current "${engine_framework}" "${engine_checksum}"; then
     exit 0
 fi
 
@@ -75,5 +96,4 @@ if [[ ! -f "${source_framework}/ios-arm64/libCNuvioEngine.a" ]]; then
     exit 1
 fi
 
-mkdir -p "$(dirname "${engine_framework}")"
-ditto "${source_framework}" "${engine_framework}"
+install_framework "${source_framework}" "${engine_framework}" "${engine_checksum}"

@@ -32,6 +32,9 @@ internal actual object DownloadsPlatformDownloader {
     /** Android starts downloads only while the app is on screen, so those it refused before start now. */
     fun onAppVisible() {
         downloadScheduler?.pump()
+        // Android 7 does not tell when a card is back.
+        DownloadsRepository.resumeWaitingForStorage()
+        downloadScheduler?.cleanUpAbandoned()
     }
 
     actual fun onStorageMoveStarted() {

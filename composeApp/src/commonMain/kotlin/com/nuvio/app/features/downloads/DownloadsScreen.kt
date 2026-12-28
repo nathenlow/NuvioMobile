@@ -176,8 +176,9 @@ fun DownloadsScreen(
     }
     val onOpenActions: (DownloadItem) -> Unit = { actionsItemId = it.id }
     // Read again when a card or drive comes or goes.
-    val storageGoneFor = remember(uiState.items, driveState) {
-        uiState.items.filter(DownloadsRepository::needsMissingStorage).mapTo(linkedSetOf()) { it.id }
+    val waitingForDrive = uiState.items.filter { it.waitingForDrive }
+    val storageGoneFor = remember(waitingForDrive, driveState) {
+        waitingForDrive.filter(DownloadsRepository::needsMissingStorage).mapTo(linkedSetOf()) { it.id }
     }
     // Resuming could only stop again at once, so the way out is offered instead.
     val onToggle: (DownloadItem) -> Unit = { item ->

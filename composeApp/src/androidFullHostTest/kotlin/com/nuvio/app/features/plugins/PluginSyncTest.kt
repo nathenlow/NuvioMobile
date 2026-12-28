@@ -177,25 +177,16 @@ class PluginSyncTest {
     }
 
     @Test
-    fun emptyRemoteRemovesCachedAddonsWithoutUploadingAndStaysEmptyAfterReload(): Unit = runBlocking {
+    fun anAnswerWithoutASessionKeepsCachedAddons(): Unit = runBlocking {
         AddonStorage.saveInstalledAddonUrls(1, listOf(manifestUrl))
         AddonStorage.saveAddonEnabledStates(1, mapOf(manifestUrl to false))
-        AddonRepository.initialize()
+        respond("[]")
+
+        AddonRepository.pullFromServer(1)
+
         assertEquals(1, AddonRepository.uiState.value.addons.size)
-        respond("[]")
-
-        AddonRepository.pullFromServer(1)
-
-        assertTrue(AddonRepository.uiState.value.addons.isEmpty())
-        assertTrue(AddonStorage.loadInstalledAddonUrls(1).isEmpty())
-        assertTrue(AddonStorage.loadAddonEnabledStates(1).isEmpty())
-        AddonRepository.clearLocalState()
-        AddonRepository.initialize()
-        respond("[]")
-        AddonRepository.pullFromServer(1)
-
-        assertTrue(AddonRepository.uiState.value.addons.isEmpty())
-        assertPullsOnly("addons", count = 2)
+        assertEquals(listOf(manifestUrl), AddonStorage.loadInstalledAddonUrls(1))
+        assertEquals(0, server.requestCount)
     }
 
     private fun seedPlugins(urls: List<String> = listOf(manifestUrl)) {

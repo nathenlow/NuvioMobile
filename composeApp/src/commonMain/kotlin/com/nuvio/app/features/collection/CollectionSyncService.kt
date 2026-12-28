@@ -164,6 +164,12 @@ object CollectionSyncService {
         saveMarker(profileId, marker(profileId).copy(unsent = true))
     }
 
+    /** An import takes the place of the account's collections too, also when this device never saw those. */
+    internal fun noteReplaced(profileId: Int) {
+        val marker = marker(profileId)
+        saveMarker(profileId, marker.copy(syncedUserId = signedInUserId() ?: marker.syncedUserId, unsent = true))
+    }
+
     private fun marker(profileId: Int) = DocumentSyncMarker.decode(CollectionStorage.loadSyncMarker(profileId))
 
     private fun saveMarker(profileId: Int, marker: DocumentSyncMarker) =

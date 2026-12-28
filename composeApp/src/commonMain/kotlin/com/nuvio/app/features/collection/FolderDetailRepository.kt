@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -254,6 +255,9 @@ object FolderDetailRepository {
             loadTabPage(tabIndex, reset = true)
         }
 
+        // Tabs without their add-on are done already and load nothing that would update the All tab.
+        rebuildAllTab()
+
         // If no sources, mark as done
         if (sources.isEmpty()) {
             _uiState.update { it.copy(isLoading = false) }
@@ -358,6 +362,8 @@ object FolderDetailRepository {
                     repo.ensureLoaded()
                     repo.patternForScreen(com.nuvio.app.core.poster.CustomPosterScreen.COLLECTIONS)
                 }
+                // A cancelled load must not touch the tabs, which can belong to another folder by now.
+                ensureActive()
                 updateTab(index) { tab ->
                     val mergedItems = if (reset) {
                         page.items
@@ -385,11 +391,13 @@ object FolderDetailRepository {
                 }
                 rebuildAllTab()
             }.onFailure { error ->
+                ensureActive()
                 log.e(error) { "Failed to load source ${currentTab.catalogId}" }
                 updateTab(index) { tab ->
                     tab.copy(
                         isLoading = false,
                         isLoadingMore = false,
+                        // Kept for Retry; the grid itself does not ask again while there is an error.
                         nextSkip = if (reset) null else tab.nextSkip,
                         error = error.message,
                     )
@@ -400,12 +408,12 @@ object FolderDetailRepository {
         loadJobs[index] = job
     }
 
-    private fun rebuildAllTab() = _uiState.update { it.withAllTabRebuilt() }
+    // Several sources can finish at once, so this must not write back tabs it read earlier.
+    private fun rebuildAllTab() = _uiState.update { it.withRebuiltAllTab() }
 
-    private fun FolderDetailUiState.withAllTabRebuilt(): FolderDetailUiState {
-        val current = this
-        if (!current.showAllTab) return current
-        val sourceTabs = current.tabs.filter { !it.isAllTab }
+    private fun FolderDetailUiState.withRebuiltAllTab(): FolderDetailUiState {
+        if (!showAllTab) return this
+        val sourceTabs = tabs.filter { !it.isAllTab }
 
         // Round-robin merge
         val merged = mutableListOf<MetaPreview>()
@@ -425,7 +433,7 @@ object FolderDetailRepository {
             }
         }
 
-        val updatedTabs = current.tabs.toMutableList()
+        val updatedTabs = tabs.toMutableList()
         val allTabIndex = updatedTabs.indexOfFirst { it.isAllTab }
         if (allTabIndex >= 0) {
             val hasInitialLoads = sourceTabs.any { it.isLoading }
@@ -438,7 +446,7 @@ object FolderDetailRepository {
                 error = errorMessage,
             )
         }
-        return current.copy(tabs = updatedTabs)
+        return copy(tabs = updatedTabs)
     }
 
     fun getCatalogSectionsForRows(): List<HomeCatalogSection> {

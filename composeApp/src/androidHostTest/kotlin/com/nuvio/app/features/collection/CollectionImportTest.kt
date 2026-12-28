@@ -1,5 +1,6 @@
 package com.nuvio.app.features.collection
 
+import com.nuvio.app.core.sync.DocumentSyncMarker
 import org.junit.After
 import org.junit.Before
 import org.junit.runner.RunWith
@@ -31,6 +32,18 @@ class CollectionImportTest {
         assertTrue(CollectionRepository.importFromJson("""[{"id":"new","title":"New"}]""").isSuccess)
 
         assertEquals(listOf("new"), storedIds())
+    }
+
+    @Test
+    fun anImportAlsoReplacesTheAccountsCollections() {
+        CollectionStorage.saveSyncMarker(1, DocumentSyncMarker(syncedUserId = "account").encode())
+        assertTrue(CollectionRepository.importFromJson("""[{"id":"new","title":"New"}]""").isSuccess)
+
+        // Unsent changes for a known account are uploaded as they are instead of being combined with its copy.
+        assertEquals(
+            DocumentSyncMarker(syncedUserId = "account", unsent = true),
+            DocumentSyncMarker.decode(CollectionStorage.loadSyncMarker(1)),
+        )
     }
 
     @Test

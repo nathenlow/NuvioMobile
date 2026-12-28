@@ -461,6 +461,18 @@ kotlin {
             }
         }
 
+        // The libraries end up inside the interop, but Gradle only sees their folder as an option, so it
+        // would go on using the old one after an update.
+        mapOf(
+            "cinteropNuvioengine" to nuvioEngineSliceDirectory.resolve("libCNuvioEngine.a"),
+            "cinteropNuviousenet" to nuvioUsenetSliceDirectory.resolve("libnuvio_usenet.a"),
+        ).forEach { (task, library) ->
+            val taskName = task + iosTarget.name.replaceFirstChar(Char::uppercase)
+            tasks.named { it == taskName }.configureEach {
+                inputs.file(library).withPropertyName("staticLibrary").withPathSensitivity(PathSensitivity.NONE)
+            }
+        }
+
         iosTarget.binaries.framework {
             baseName = "ComposeApp"
             isStatic = true

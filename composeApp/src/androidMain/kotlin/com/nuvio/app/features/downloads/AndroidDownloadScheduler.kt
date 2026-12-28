@@ -28,6 +28,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,12 +43,54 @@ internal class AndroidDownloadScheduler(val context: Context) {
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Part files left on a storage that was gone when their download was cancelled or sent elsewhere. */
+    private val abandoned = context.getSharedPreferences("nuvio_abandoned_parts", Context.MODE_PRIVATE)
+
     init {
         // The limit is read here, also when a background job runs without the app's screens.
         DownloadsStorage.initialize(context)
         pauseAbandoned()
         val startedAt = System.currentTimeMillis()
         cleanupScope.launch { deleteInterruptedMoves(startedAt) }
+        cleanupScope.launch {
+            DownloadsDrive.state.map { state -> state.cards + state.drives.map { it.id } }
+                .distinctUntilChanged()
+                .collect { deleteAbandoned() }
+        }
+    }
+
+    private val AndroidDownloadTransfer.boundStorageId: String? get() = item.driveId ?: storageId
+
+    @Synchronized
+    private fun abandonPart(fileName: String, storageId: String) {
+        abandoned.edit().putString(fileName, storageId).apply()
+    }
+
+    fun cleanUpAbandoned() {
+        cleanupScope.launch { deleteAbandoned() }
+    }
+
+    /** Deletes the abandoned part files on the storages that are connected now. */
+    internal suspend fun deleteAbandoned() {
+        abandoned.all.forEach { (fileName, storage) ->
+            val storageId = storage as? String ?: return@forEach
+            lock(fileName).withLock {
+                val inUse = store.get(fileName)?.boundStorageId == storageId
+                val deleted = inUse || if (isDriveVolumeId(storageId)) {
+                    DownloadsDrive.root(context, storageId)?.also { DownloadsDrive.deletePartial(context, fileName, it) } != null
+                } else {
+                    AndroidDownloadStorage.volumes(context).firstOrNull { it.id == storageId }
+                        ?.also { deletePartFiles(it.directory, fileName) } != null
+                }
+                if (deleted) abandoned.edit().remove(fileName).apply()
+            }
+        }
+    }
+
+    private fun deletePartFiles(folder: File, fileName: String) {
+        File(folder, "$fileName.part").delete()
+        DownloadSubtitleStorage(File(folder, fileName).toURI().toString()).remove()
+        DownloadArtworkStorage(File(folder, fileName).toURI().toString()).remove()
     }
 
     /**
@@ -130,6 +174,11 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val previous = store.get(item.fileName)
         val transfer = store.begin(item)
         val existing = previous?.generation == transfer.generation
+        previous?.takeIf { it.item.status != DownloadStatus.Completed }?.boundStorageId
+            ?.takeIf { transfer.boundStorageId != null && it != transfer.boundStorageId }?.let { left ->
+                abandonPart(item.fileName, left)
+                cleanUpAbandoned()
+            }
         if (existing && transfer.queued) {
             pump()
             return store.get(item.fileName) ?: transfer
@@ -298,6 +347,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
 
     fun remove(fileName: String) {
         val transfer = store.get(fileName)
+        transfer?.takeIf { it.item.status != DownloadStatus.Completed && !isStorageConnected(it.item) }
+            ?.boundStorageId?.let { abandonPart(fileName, it) }
         store.remove(fileName)
         // The job of a finished download may be carrying another one by now.
         transfer?.takeIf { it.item.status == DownloadStatus.Downloading }?.let(::cancelScheduled)
@@ -308,11 +359,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
             lock(fileName).withLock {
                 if (store.get(fileName) == null) {
                     // The files may be on any storage the downloads were kept on.
-                    AndroidDownloadStorage.volumes(context).map { it.directory }.forEach { folder ->
-                        File(folder, "$fileName.part").delete()
-                        DownloadSubtitleStorage(File(folder, fileName).toURI().toString()).remove()
-                        DownloadArtworkStorage(File(folder, fileName).toURI().toString()).remove()
-                    }
+                    AndroidDownloadStorage.volumes(context).forEach { deletePartFiles(it.directory, fileName) }
                 }
             }
         }
