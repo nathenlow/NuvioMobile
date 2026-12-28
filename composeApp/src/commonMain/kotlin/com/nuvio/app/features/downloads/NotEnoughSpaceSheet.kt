@@ -39,17 +39,28 @@ internal data class SpaceRequest(val key: String, val label: String, val bytes: 
 /** Where new downloads go and how much room is left there once the unfinished ones are in. */
 internal data class DownloadRoom(val volume: DownloadStorageVolume?, val free: Long)
 
+/**
+ * What [items] still have to write to a storage. A download that is moved to a drive once it has
+ * finished needs its whole size there until the move is done, however much of it is on the device.
+ */
+internal fun pendingBytes(items: List<DownloadItem>, volumeId: String, boundFor: (DownloadItem) -> String): Long {
+    val waiting = items.filter {
+        it.moveToDriveId == volumeId || (it.status != DownloadStatus.Completed && boundFor(it) == volumeId)
+    }
+    return estimateDownloadSizes(waiting.map { it.totalBytes }).zip(waiting).sumOf { (size, item) ->
+        val written = if (item.moveToDriveId == volumeId) 0L else item.downloadedBytes
+        (size - written).coerceAtLeast(0L)
+    }
+}
+
 /** The room on a storage, less what is already waiting to be written to it. */
 internal fun downloadRoom(volumeId: String): DownloadRoom {
     val volumes = DownloadsRepository.storageVolumes()
     val volume = volumes.firstOrNull { it.id == volumeId } ?: return DownloadRoom(null, 0L)
     val connected = volumes.mapTo(hashSetOf()) { it.id }
-    val unfinished = DownloadsRepository.uiState.value.items.filter {
-        it.status != DownloadStatus.Completed && DownloadsRepository.storageBoundFor(it, connected) == volumeId
+    val pending = pendingBytes(DownloadsRepository.uiState.value.items, volumeId) {
+        DownloadsRepository.storageBoundFor(it, connected)
     }
-    val pending = estimateDownloadSizes(unfinished.map { it.totalBytes })
-        .zip(unfinished)
-        .sumOf { (size, item) -> (size - item.downloadedBytes).coerceAtLeast(0L) }
     return DownloadRoom(volume, (volume.freeBytes - pending - DOWNLOAD_SPACE_MARGIN_BYTES).coerceAtLeast(0L))
 }
 
