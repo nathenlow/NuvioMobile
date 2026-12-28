@@ -308,6 +308,25 @@ class AddonSyncTest {
         waitForAcknowledgement()
     }
 
+    @Test
+    fun emptyRemoteRemovesCachedAddonsWithoutUploadingAndStaysEmptyAfterReload(): Unit = runBlocking {
+        remote = emptyList()
+        initialize(url(1))
+        assertEquals(1, AddonRepository.uiState.value.addons.size)
+        AddonRepository.pullFromServer(1)
+
+        assertTrue(AddonRepository.uiState.value.addons.isEmpty())
+        assertTrue(AddonStorage.loadInstalledAddonUrls(1).isEmpty())
+        assertTrue(AddonStorage.loadAddonEnabledStates(1).isEmpty())
+        AddonRepository.clearLocalState()
+        AddonRepository.initialize()
+        AddonRepository.pullFromServer(1)
+
+        assertTrue(AddonRepository.uiState.value.addons.isEmpty())
+        assertEquals(2, reads.size)
+        assertTrue(writes.isEmpty())
+    }
+
     private fun initialize(vararg urls: String) {
         AddonStorage.saveInstalledAddonUrls(1, urls.toList())
         AddonStorage.saveAddonEnabledStates(1, urls.associateWith { false })
