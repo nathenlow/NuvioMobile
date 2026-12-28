@@ -61,8 +61,6 @@ internal expect object DownloadsPlatformDownloader {
 
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 
-    fun openDownloadsDirectory(): Boolean
-
     /**
      * True when the platform keeps the waiting line and the concurrent limit itself, so queued
      * downloads still start while the app is closed. Then every download is handed over at once.
