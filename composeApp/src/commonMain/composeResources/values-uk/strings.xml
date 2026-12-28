@@ -631,8 +631,6 @@
     <string name="downloads_empty_episodes">Немає завершених серій</string>
     <string name="downloads_empty_title">Завантажень ще немає</string>
     <string name="downloads_episode_count">Завантажено серій: %1$d</string>
-    <string name="downloads_open_directory">Відкрити папку завантажень</string>
-    <string name="downloads_open_directory_failed">Не вдалося відкрити папку завантажень</string>
     <string name="downloads_section_active">Активні</string>
     <string name="downloads_section_movies">Фільми</string>
     <string name="downloads_section_shows">Серіали</string>

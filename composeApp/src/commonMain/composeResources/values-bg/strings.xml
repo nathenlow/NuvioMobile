@@ -661,8 +661,6 @@
     <string name="downloads_empty_episodes">Няма завършени епизоди</string>
     <string name="downloads_empty_title">Все още няма изтегляния</string>
     <string name="downloads_episode_count">%1$d изтеглен(и) епизод(а)</string>
-    <string name="downloads_open_directory">Отвори папката за изтегляния</string>
-    <string name="downloads_open_directory_failed">Неуспешно отваряне на папката за изтегляния</string>
     <string name="downloads_section_active">Активни</string>
     <string name="downloads_section_movies">Филми</string>
     <string name="downloads_section_shows">Сериали</string>

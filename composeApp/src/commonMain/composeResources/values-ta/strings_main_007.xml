@@ -32,8 +32,6 @@
     <string name="downloads_empty_episodes">முழுமையாகப் பதிவிறக்கிய எபிசோடுகள் இல்லை</string>
     <string name="downloads_empty_title">இதுவரை பதிவிறக்கங்கள் இல்லை</string>
     <string name="downloads_episode_count">%1$d எபிசோடுகள் பதிவிறக்கப்பட்டன</string>
-    <string name="downloads_open_directory">பதிவிறக்கக் கோப்புறையைத் திற</string>
-    <string name="downloads_open_directory_failed">பதிவிறக்கக் கோப்புறையைத் திறக்க முடியவில்லை</string>
     <string name="downloads_section_active">செயலில் உள்ளவை</string>
     <string name="downloads_section_movies">திரைப்படங்கள்</string>
     <string name="downloads_section_shows">தொடர்கள்</string>

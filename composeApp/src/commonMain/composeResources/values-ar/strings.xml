@@ -628,8 +628,6 @@
     <string name="downloads_empty_episodes">لا توجد حلقات مكتملة التنزيل</string>
     <string name="downloads_empty_title">لا توجد تنزيلات بعد</string>
     <string name="downloads_episode_count">%1$d حلقة منزّلة</string>
-    <string name="downloads_open_directory">فتح مجلد التنزيلات</string>
-    <string name="downloads_open_directory_failed">تعذر فتح مجلد التنزيلات</string>
     <string name="downloads_section_active">نشط</string>
     <string name="downloads_section_movies">أفلام</string>
     <string name="downloads_section_shows">مسلسلات</string>

@@ -329,16 +329,6 @@ internal actual object DownloadsPlatformDownloader {
             null
         }
     }
-
-    actual fun openDownloadsDirectory(): Boolean {
-        val url = NSURL.fileURLWithPath(downloadsDirectoryPath())
-        UIApplication.sharedApplication.openURL(
-            url = url,
-            options = emptyMap<Any?, Any>(),
-            completionHandler = null,
-        )
-        return true
-    }
 }
 
 private class IosBackgroundTaskHandle(

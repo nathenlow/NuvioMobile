@@ -641,8 +641,6 @@ Therefore, duplicate the values-he directory as values-iw. Keep both directories
     <string name="downloads_downloading_count">%1$d בהורדה</string>
     <string name="downloads_empty_message">יש ללחוץ לחיצה ארוכה על מקור ולבחור “הורדת קובץ” כדי לצפות בו במצב לא מקוון.</string>
     <string name="downloads_empty_title">עדיין אין הורדות</string>
-    <string name="downloads_open_directory">פתיחת תיקיית ההורדות</string>
-    <string name="downloads_open_directory_failed">לא ניתן לפתוח את תיקיית ההורדות</string>
     <string name="downloads_pause_all">השהיית הכול</string>
     <string name="downloads_resume_all">חידוש הכול</string>
     <string name="downloads_section_active">פעילות</string>

@@ -639,8 +639,6 @@
     <string name="downloads_downloading_count">Загружается: %1$d</string>
     <string name="downloads_empty_message">Нажмите и удерживайте поток и выберите «Скачать файл», чтобы смотреть его офлайн.</string>
     <string name="downloads_empty_title">Загрузок пока нет</string>
-    <string name="downloads_open_directory">Открыть папку загрузок</string>
-    <string name="downloads_open_directory_failed">Не удалось открыть папку загрузок</string>
     <string name="downloads_pause_all">Приостановить все</string>
     <string name="downloads_resume_all">Возобновить все</string>
     <string name="downloads_section_active">Активные</string>

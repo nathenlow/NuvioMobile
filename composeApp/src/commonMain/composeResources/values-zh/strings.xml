@@ -627,8 +627,6 @@
     <string name="downloads_empty_episodes">没有已完成的剧集</string>
     <string name="downloads_empty_title">还没有下载内容</string>
     <string name="downloads_episode_count">已下载 %1$d 集</string>
-    <string name="downloads_open_directory">打开下载文件夹</string>
-    <string name="downloads_open_directory_failed">无法打开下载文件夹</string>
     <string name="downloads_section_active">进行中</string>
     <string name="downloads_section_movies">电影</string>
     <string name="downloads_section_shows">剧集</string>

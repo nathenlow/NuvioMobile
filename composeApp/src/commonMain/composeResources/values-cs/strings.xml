@@ -2025,8 +2025,6 @@
     <string name="compose_tracking_list_picker_loading">Načítání seznamů…</string>
     <string name="compose_tracking_list_picker_subtitle">Vyberte, kam tento titul uložit</string>
     <string name="action_support_nuvio">Podpořit Nuvio</string>
-    <string name="downloads_open_directory">Otevřít složku se staženými soubory</string>
-    <string name="downloads_open_directory_failed">Složku se staženými soubory se nepodařilo otevřít</string>
     <string name="settings_appearance_app_icon">Ikona aplikace</string>
     <string name="settings_appearance_app_icon_arctic_blue">Arktická modrá</string>
     <string name="settings_appearance_app_icon_android_confirmation_message">Nová ikona: %1$s. Po potvrzení se Nuvio zavře. Pokračujte klepnutím na OK.</string>

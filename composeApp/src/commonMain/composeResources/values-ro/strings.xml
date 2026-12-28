@@ -527,8 +527,6 @@
     <string name="downloads_empty_episodes">Niciun episod finalizat</string>
     <string name="downloads_empty_title">Nicio descărcare încă</string>
     <string name="downloads_episode_count">%1$d episod(e) descărcat(e)</string>
-    <string name="downloads_open_directory">Deschide dosarul de descărcări</string>
-    <string name="downloads_open_directory_failed">Nu s-a putut deschide dosarul de descărcări</string>
     <string name="downloads_section_active">Active</string>
     <string name="downloads_section_movies">Filme</string>
     <string name="downloads_section_shows">Seriale</string>

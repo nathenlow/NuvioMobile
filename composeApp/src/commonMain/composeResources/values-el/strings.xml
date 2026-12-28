@@ -345,8 +345,6 @@
     <string name="downloads_downloading_count">%1$d σε λήψη</string>
     <string name="downloads_empty_message">Πατήστε παρατεταμένα σε μια ροή και επιλέξτε Λήψη αρχείου για να τη δείτε εκτός σύνδεσης.</string>
     <string name="downloads_empty_title">Δεν υπάρχουν λήψεις ακόμα</string>
-    <string name="downloads_open_directory">Άνοιγμα φακέλου λήψεων</string>
-    <string name="downloads_open_directory_failed">Δεν ήταν δυνατό το άνοιγμα του φακέλου λήψεων</string>
     <string name="downloads_pause_all">Παύση όλων</string>
     <string name="downloads_resume_all">Συνέχιση όλων</string>
     <string name="downloads_section_active">Ενεργές</string>

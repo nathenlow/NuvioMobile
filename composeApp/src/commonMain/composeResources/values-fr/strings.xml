@@ -638,8 +638,6 @@
     <string name="downloads_downloading_count">%1$d en cours de téléchargement</string>
     <string name="downloads_empty_message">Appuyez longuement sur un flux et choisissez Télécharger le fichier pour le regarder hors ligne.</string>
     <string name="downloads_empty_title">Aucun téléchargement pour le moment</string>
-    <string name="downloads_open_directory">Ouvrir le dossier des téléchargements</string>
-    <string name="downloads_open_directory_failed">Impossible d’ouvrir le dossier des téléchargements.</string>
     <string name="downloads_pause_all">Tout mettre en pause</string>
     <string name="downloads_resume_all">Tout reprendre</string>
     <string name="downloads_section_active">Actifs</string>

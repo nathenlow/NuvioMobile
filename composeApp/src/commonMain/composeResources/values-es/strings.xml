@@ -627,8 +627,6 @@
     <string name="downloads_empty_episodes">No hay episodios completados</string>
     <string name="downloads_empty_title">Aún no hay descargas</string>
     <string name="downloads_episode_count">%1$d episodio(s) descargado(s)</string>
-    <string name="downloads_open_directory">Abrir carpeta de descargas</string>
-    <string name="downloads_open_directory_failed">No se pudo abrir la carpeta de descargas</string>
     <string name="downloads_section_active">Activas</string>
     <string name="downloads_section_movies">Películas</string>
     <string name="downloads_section_shows">Series</string>

@@ -623,8 +623,6 @@
     <string name="downloads_empty_episodes">کوئی مکمل شدہ قسط نہیں</string>
     <string name="downloads_empty_title">ابھی کوئی ڈاؤن لوڈ نہیں</string>
     <string name="downloads_episode_count">%1$d ڈاؤن لوڈ شدہ اقساط</string>
-    <string name="downloads_open_directory">ڈاؤن لوڈز فولڈر کھولیں</string>
-    <string name="downloads_open_directory_failed">ڈاؤن لوڈز فولڈر نہیں کھل سکا</string>
     <string name="downloads_section_active">فعال</string>
     <string name="downloads_section_movies">فلمیں</string>
     <string name="downloads_section_shows">سیریز</string>

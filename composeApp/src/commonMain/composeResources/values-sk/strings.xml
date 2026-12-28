@@ -1945,8 +1945,6 @@
     <string name="sentry_keep_enabled">Ponechať zapnuté</string>
     <string name="sentry_turn_off">Vypnúť</string>
     <string name="sentry_turn_on">Zapnúť</string>
-    <string name="downloads_open_directory">Otvoriť priečinok stiahnutých súborov</string>
-    <string name="downloads_open_directory_failed">Nepodarilo sa otvoriť priečinok stiahnutých súborov</string>
     <string name="settings_appearance_nav_bar_style">Navigačný panel</string>
     <string name="settings_appearance_nav_bar_style_sheet_title">Štýl navigačného panela</string>
     <string name="settings_nav_bar_style_adaptive">Adaptívny</string>

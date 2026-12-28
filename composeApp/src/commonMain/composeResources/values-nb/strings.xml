@@ -820,8 +820,6 @@
     <string name="downloads_live_downloading_with_total">Laster ned %1$s • %2$s / %3$s</string>
     <string name="downloads_live_failed">Nedlasting mislyktes</string>
     <string name="downloads_live_paused">Pauset %1$s</string>
-    <string name="downloads_open_directory">Åpne nedlastingsmappe</string>
-    <string name="downloads_open_directory_failed">Kunne ikke åpne nedlastingsmappe</string>
     <string name="downloads_section_active">Aktive</string>
     <string name="downloads_section_movies">Filmer</string>
     <string name="downloads_section_shows">Serier</string>

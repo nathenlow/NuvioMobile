@@ -560,8 +560,6 @@
     <string name="downloads_empty_message">Bir yayını çevrimdışı izlemek için akışa uzun basıp Dosyayı indir seçeneğini kullan.</string>
     <string name="downloads_empty_title">Henüz indirme yok</string>
     <string name="downloads_episode_count">%1$d indirilmiş bölüm</string>
-    <string name="downloads_open_directory">İndirilenler klasörünü aç</string>
-    <string name="downloads_open_directory_failed">İndirilenler klasörü açılamadı</string>
     <string name="downloads_delete_message">Bu cihazdaki %1$s alanı boşaltır.</string>
     <string name="downloads_delete_title">%1$s silinsin mi?</string>
     <plurals name="downloads_episodes">

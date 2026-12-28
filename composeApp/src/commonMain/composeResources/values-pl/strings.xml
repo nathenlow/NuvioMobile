@@ -1972,8 +1972,6 @@
     <string name="sentry_keep_enabled">Pozostaw włączone</string>
     <string name="sentry_turn_off">Wyłącz</string>
     <string name="sentry_turn_on">Włącz</string>
-    <string name="downloads_open_directory">Otwórz folder pobranych</string>
-    <string name="downloads_open_directory_failed">Nie udało się otworzyć folderu pobranych</string>
     <string name="settings_appearance_nav_bar_style">Pasek nawigacji</string>
     <string name="settings_appearance_nav_bar_style_sheet_title">Styl paska nawigacji</string>
     <string name="settings_nav_bar_style_adaptive">Adaptacyjny</string>

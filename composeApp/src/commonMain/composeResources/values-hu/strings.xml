@@ -638,8 +638,6 @@
     <string name="downloads_downloading_count">%1$d letöltés folyamatban</string>
     <string name="downloads_empty_message">Tarts nyomva egy streamet, és válaszd a Fájl letöltése lehetőséget, hogy offline is megnézhesd.</string>
     <string name="downloads_empty_title">Még nincsenek letöltések</string>
-    <string name="downloads_open_directory">Letöltési mappa megnyitása</string>
-    <string name="downloads_open_directory_failed">Nem sikerült megnyitni a letöltési mappát</string>
     <string name="downloads_pause_all">Összes szüneteltetése</string>
     <string name="downloads_resume_all">Összes folytatása</string>
     <string name="downloads_section_active">Aktív</string>

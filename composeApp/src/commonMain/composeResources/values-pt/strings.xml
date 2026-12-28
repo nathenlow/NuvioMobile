@@ -637,8 +637,6 @@
     <string name="downloads_empty_episodes">Nenhum episódio concluído</string>
     <string name="downloads_empty_title">Ainda sem transferências</string>
     <string name="downloads_episode_count">%1$d episódio(s) transferido(s)</string>
-    <string name="downloads_open_directory">Abrir pasta de transferências</string>
-    <string name="downloads_open_directory_failed">Não foi possível abrir a pasta de transferências</string>
     <string name="downloads_section_active">Ativo</string>
     <string name="downloads_section_movies">Filmes</string>
     <string name="downloads_section_shows">Séries</string>

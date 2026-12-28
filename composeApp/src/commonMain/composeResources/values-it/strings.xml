@@ -1598,8 +1598,6 @@
   <string name="sentry_turn_off">Disattiva</string>
   <string name="sentry_turn_on">Attiva</string>
   <string name="settings_advanced_clear_cw_cache_done">Cache cancellata</string>
-  <string name="downloads_open_directory">Apri cartella dei download</string>
-  <string name="downloads_open_directory_failed">Impossibile aprire la cartella dei download</string>
   <string name="settings_appearance_app_language_device">Lingua del dispositivo</string>
   <string name="settings_continue_watching_style_card">Scheda</string>
   <string name="settings_continue_watching_style_card_description">Scheda orizzontale in stile TV</string>

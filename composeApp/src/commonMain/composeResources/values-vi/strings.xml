@@ -638,8 +638,6 @@
     <string name="downloads_downloading_count">%1$d đang tải xuống</string>
     <string name="downloads_empty_message">Nhấn giữ một luồng rồi chọn Tải xuống tệp để xem ngoại tuyến.</string>
     <string name="downloads_empty_title">Không có tải xuống nào</string>
-    <string name="downloads_open_directory">Mở thư mục tải xuống</string>
-    <string name="downloads_open_directory_failed">Không thể mở thư mục tải xuống</string>
     <string name="downloads_pause_all">Tạm dừng tất cả</string>
     <string name="downloads_resume_all">Tiếp tục tất cả</string>
     <string name="downloads_section_active">Đang hoạt động</string>

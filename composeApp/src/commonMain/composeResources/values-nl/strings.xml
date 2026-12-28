@@ -631,8 +631,6 @@
     <string name="downloads_empty_episodes">Geen voltooide afleveringen</string>
     <string name="downloads_empty_title">Nog geen downloads</string>
     <string name="downloads_episode_count">%1$d gedownloade aflevering(en)</string>
-    <string name="downloads_open_directory">Downloadsmap openen</string>
-    <string name="downloads_open_directory_failed">Kan de downloadsmap niet openen</string>
     <string name="downloads_section_active">Actief</string>
     <string name="downloads_section_movies">Films</string>
     <string name="downloads_section_shows">Series</string>

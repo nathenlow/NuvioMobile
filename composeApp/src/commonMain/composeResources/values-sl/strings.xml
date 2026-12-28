@@ -638,8 +638,6 @@
     <string name="downloads_downloading_count">V prenosu: %1$d</string>
     <string name="downloads_empty_message">Dolgo pritisnite na vir in izberite Prenesi datoteko za ogled brez povezave.</string>
     <string name="downloads_empty_title">Še ni prenosov</string>
-    <string name="downloads_open_directory">Odpri mapo s prenosi</string>
-    <string name="downloads_open_directory_failed">Mape s prenosi ni bilo mogoče odpreti</string>
     <string name="downloads_pause_all">Zaustavi vse</string>
     <string name="downloads_resume_all">Nadaljuj vse</string>
     <string name="downloads_section_active">Aktivno</string>

@@ -624,8 +624,6 @@
     <string name="downloads_empty_episodes">কোনো সম্পূর্ণ পর্ব নেই</string>
     <string name="downloads_empty_title">এখনো কোনো ডাউনলোড হয়নি</string>
     <string name="downloads_episode_count">%1$dটি ডাউনলোড করা পর্ব</string>
-    <string name="downloads_open_directory">ডাউনলোড ফোল্ডার খুলুন</string>
-    <string name="downloads_open_directory_failed">ডাউনলোড ফোল্ডার খোলা যায়নি</string>
     <string name="downloads_section_active">সক্রিয়</string>
     <string name="downloads_section_movies">সিনেমা</string>
     <string name="downloads_section_shows">শো</string>
