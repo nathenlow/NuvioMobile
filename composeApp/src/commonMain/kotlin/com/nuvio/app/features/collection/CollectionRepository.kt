@@ -156,6 +156,7 @@ object CollectionRepository {
             rawCollectionsJson = json.parseToJsonElement(jsonString)
             _collections.value = CollectionMobileSettingsRepository.applyToCollections(imported)
             persist()
+            CollectionSyncService.noteReplaced(ProfileRepository.activeProfileId)
             imported
         }
     }
