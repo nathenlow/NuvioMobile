@@ -194,6 +194,11 @@ open class MainActivity : AppCompatActivity() {
         handleIncomingAppIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        DownloadsPlatformDownloader.onAppVisible()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         PlayerPictureInPictureManager.onUserLeaveHint(this)

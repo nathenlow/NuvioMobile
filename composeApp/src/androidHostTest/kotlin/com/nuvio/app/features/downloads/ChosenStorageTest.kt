@@ -30,8 +30,8 @@ class ChosenStorageTest {
     @After
     fun resetSetting() = DownloadsStorage.saveStorageVolumeId(AndroidDownloadStorage.INTERNAL_ID)
 
-    private fun directoryFor(chosen: String?, name: String = "chosen.mkv"): File =
-        AndroidDownloadStorage.directoryFor(context, downloadItem().copy(fileName = name, chosenStorageId = chosen))
+    private fun directoryFor(chosen: String?, name: String = "chosen.mkv"): File? = AndroidDownloadStorage
+        .volumeFor(context, downloadItem().copy(fileName = name, chosenStorageId = chosen), startedOn = null)?.directory
 
     private val internal get() = AndroidDownloadStorage.volumes(context).first().directory
 

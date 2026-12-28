@@ -98,9 +98,7 @@ class BulkDownloadStorageTest {
         val item = download()
 
         assertNull(item.chosenStorageId)
-        val connected = DownloadsRepository.storageVolumes().mapTo(hashSetOf()) { it.id }
-        assertEquals(cardId, DownloadsRepository.storageBoundFor(item, connected))
-        assertEquals("internal", DownloadsRepository.storageBoundFor(item.copy(chosenStorageId = "volume:gone"), connected))
+        assertEquals(cardId, DownloadsRepository.storageBoundFor(item))
     }
 
     @Test

@@ -43,9 +43,8 @@ internal data class DownloadRoom(val volume: DownloadStorageVolume?, val free: L
 internal fun downloadRoom(volumeId: String): DownloadRoom {
     val volumes = DownloadsRepository.storageVolumes()
     val volume = volumes.firstOrNull { it.id == volumeId } ?: return DownloadRoom(null, 0L)
-    val connected = volumes.mapTo(hashSetOf()) { it.id }
     val unfinished = DownloadsRepository.uiState.value.items.filter {
-        it.status != DownloadStatus.Completed && DownloadsRepository.storageBoundFor(it, connected) == volumeId
+        it.status != DownloadStatus.Completed && DownloadsRepository.storageBoundFor(it) == volumeId
     }
     val pending = estimateDownloadSizes(unfinished.map { it.totalBytes })
         .zip(unfinished)

@@ -98,10 +98,11 @@ internal actual object DownloadsLiveStatusPlatform {
                 }
             }
             paused.isNotEmpty() -> {
-                val key = "p|${paused.size}"
+                val waiting = paused.any { it.waitingForDrive }
+                val key = "p|${paused.size}|$waiting"
                 if (key != lastQueueState) {
                     lastQueueState = key
-                    manager.notify(queueNotificationId, buildPaused(context, paused.size))
+                    manager.notify(queueNotificationId, buildPaused(context, paused.size, waiting))
                 }
             }
             else -> {
@@ -143,11 +144,16 @@ internal actual object DownloadsLiveStatusPlatform {
             .build()
     }
 
-    private fun buildPaused(context: Context, count: Int): android.app.Notification =
+    private fun buildPaused(context: Context, count: Int, waitingForStorage: Boolean): android.app.Notification =
         NotificationCompat.Builder(context, progressChannelId)
             .setSmallIcon(android.R.drawable.ic_media_pause)
             .setContentTitle(runBlocking { getString(Res.string.downloads_notification_paused_title) })
-            .setContentText(runBlocking { getString(Res.string.downloads_notification_paused_text, count) })
+            .setContentText(
+                runBlocking {
+                    if (waitingForStorage) getString(Res.string.downloads_storage_gone_notification)
+                    else getString(Res.string.downloads_notification_paused_text, count)
+                },
+            )
             .setProgress(0, 0, false)
             .setOngoing(false)
             .setAutoCancel(false)

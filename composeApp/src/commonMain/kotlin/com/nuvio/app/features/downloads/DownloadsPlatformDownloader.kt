@@ -89,6 +89,12 @@ internal expect object DownloadsPlatformDownloader {
     /** The volume holding this download's files, or null when none are found. */
     fun storageVolumeIdOf(item: DownloadItem): String?
 
+    /** The storage an unfinished download is written to, also before it has a file and while that is not connected. */
+    fun boundStorageIdOf(item: DownloadItem): String
+
+    /** False when an unfinished download cannot go on until its card or drive is back. */
+    fun isStorageConnected(item: DownloadItem): Boolean
+
     /** True when the file is on removable storage that is not connected right now. */
     fun isOnDisconnectedStorage(localFileUri: String?): Boolean
 

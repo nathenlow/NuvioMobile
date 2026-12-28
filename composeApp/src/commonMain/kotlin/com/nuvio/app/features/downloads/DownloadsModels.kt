@@ -65,7 +65,7 @@ data class DownloadItem(
     val episodeOverview: String? = null,
     /** The drive the download is on or headed for; null for the device's own storage. */
     val driveId: String? = null,
-    /** Stopped because its drive is not connected; it starts again when the drive is back. */
+    /** Stopped because its drive or SD card is not connected; it starts again when that is back. */
     val waitingForDrive: Boolean = false,
     /** Stopped because its storage is full; it starts again when there is room. */
     val waitingForSpace: Boolean = false,

@@ -90,11 +90,39 @@ object DownloadsRepository {
         if (merged != _uiState.value.items) {
             _uiState.value = _uiState.value.copy(items = merged)
         }
-        val connected = state.drives.mapTo(hashSetOf()) { it.id }
-        local.filter { it.waitingForDrive && it.status == DownloadStatus.Paused && it.driveId in connected }
-            .forEach { resumeDownload(it.id) }
+        resumeWaitingForStorage()
         resumeWaitingForSpace()
         movePendingToDrive()
+    }
+
+    /** Starts downloads whose card or drive is back. */
+    private fun resumeWaitingForStorage(): Unit = locked {
+        _uiState.value.items
+            .filter { it.waitingForDrive && it.status == DownloadStatus.Paused && !needsMissingStorage(it) }
+            .forEach { resumeDownload(it.id) }
+    }
+
+    /** True for a download that stopped because its card or drive is gone, as long as that is not back. */
+    fun needsMissingStorage(item: DownloadItem): Boolean =
+        item.waitingForDrive && item.status == DownloadStatus.Paused && !DownloadsPlatformDownloader.isStorageConnected(item)
+
+    /**
+     * Sends downloads that wait for a missing card or drive to [volumeId] instead. They start from the
+     * beginning, as what they had so far is on the storage that is gone.
+     */
+    fun changeStorageOfWaiting(downloadIds: Set<String>, volumeId: String): Unit = locked {
+        val driveId = volumeId.takeIf(::isDriveVolumeId)
+        _uiState.value.items.filter { it.id in downloadIds && needsMissingStorage(it) }.forEach { item ->
+            replaceItem(
+                item.copy(
+                    chosenStorageId = volumeId,
+                    driveId = driveId.takeIf { DownloadsPlatformDownloader.writesToDrive },
+                    moveToDriveId = driveId.takeUnless { DownloadsPlatformDownloader.writesToDrive },
+                    downloadedBytes = 0L,
+                ),
+            )
+            resumeDownload(item.id)
+        }
     }
 
     private var pendingMoveJob: Job? = null
@@ -137,7 +165,7 @@ object DownloadsRepository {
             it.id to if (it.sizeKnown) it.freeBytes - DOWNLOAD_SPACE_MARGIN_BYTES else Long.MAX_VALUE
         }.toMutableMap()
         waiting.forEach { item ->
-            val volumeId = storageBoundFor(item, budget.keys)
+            val volumeId = storageBoundFor(item)
             val room = budget[volumeId] ?: return@forEach
             val needed = item.totalBytes?.let { (it - item.downloadedBytes).coerceAtLeast(0L) } ?: 1L
             if (needed > room) return@forEach
@@ -252,7 +280,8 @@ object DownloadsRepository {
             episodeTitle = item.episodeTitle,
             episodeThumbnail = item.episodeThumbnail,
             stream = stream,
-            targetVolumeId = item.chosenStorageId,
+            // One that waits for its storage goes on waiting for it.
+            targetVolumeId = item.chosenStorageId ?: storageBoundFor(item).takeIf { needsMissingStorage(item) },
         )
 
     fun enqueueFromStream(
@@ -313,7 +342,10 @@ object DownloadsRepository {
 
         var replacedExisting = false
         val currentItems = _uiState.value.items.toMutableList()
-        val driveId = (targetVolumeId ?: DownloadsPlatformDownloader.selectedStorageVolumeId()).takeIf(::isDriveVolumeId)
+        val settingId = DownloadsPlatformDownloader.selectedStorageVolumeId()
+        val driveId = (targetVolumeId ?: settingId).takeIf(::isDriveVolumeId)
+        // The setting's card is already out: the app offered the storage that stands in for it, so that one is kept.
+        val standInId = settingId.takeIf { id -> DownloadsStorage.loadStorageVolumeId()?.let { it != id } == true }
         // A copy on a drive is only replaced by a download to that same drive.
         for (existing in currentItems.toList()) {
             if (existing.logicalContentKey != logicalKey || (existing.isOnDriveLibrary && existing.driveId != driveId)) continue
@@ -389,7 +421,7 @@ object DownloadsRepository {
             episodeOverview = episodeVideo?.overview?.takeIf { it.isNotBlank() },
             driveId = driveId.takeIf { DownloadsPlatformDownloader.writesToDrive },
             moveToDriveId = driveId.takeUnless { DownloadsPlatformDownloader.writesToDrive },
-            chosenStorageId = targetVolumeId,
+            chosenStorageId = targetVolumeId ?: standInId,
         )
 
         // New downloads join the end of the active ones, so a batch keeps the order it was queued in.
@@ -435,7 +467,7 @@ object DownloadsRepository {
     fun resumePausedDownloads(): Unit = locked {
         ensureLoaded()
         _uiState.value.items
-            .filter { it.status == DownloadStatus.Paused }
+            .filter { it.status == DownloadStatus.Paused && !needsMissingStorage(it) }
             .map { it.id }
             .forEach(::resumeDownload)
     }
@@ -501,7 +533,7 @@ object DownloadsRepository {
         val targets = _uiState.value.items
             .filter { item ->
                 (item.status == DownloadStatus.Paused || item.status == DownloadStatus.Failed) &&
-                    (showId == null || item.parentMetaId.trim() == showId)
+                    !needsMissingStorage(item) && (showId == null || item.parentMetaId.trim() == showId)
             }
             .sortedForSeriesDownloads()
         targets.forEach { resumeDownload(it.id) }
@@ -593,14 +625,8 @@ object DownloadsRepository {
         DownloadsPlatformDownloader.selectStorageVolume(volumeId)
     }
 
-    /**
-     * The storage an unfinished download is written to, also before it has a file: the one it was chosen
-     * for or the setting's, and the device's own when that one is not among the [connected] ones.
-     */
-    internal fun storageBoundFor(item: DownloadItem, connected: Set<String>): String =
-        storageVolumeIdOf(item)
-            ?: (item.chosenStorageId ?: selectedStorageVolumeId()).takeIf { it in connected && !isDriveVolumeId(it) }
-            ?: "internal"
+    /** The storage an unfinished download is written to, also before it has a file and while that is not connected. */
+    internal fun storageBoundFor(item: DownloadItem): String = DownloadsPlatformDownloader.boundStorageIdOf(item)
 
     fun storageVolumeIdOf(item: DownloadItem): String? = DownloadsPlatformDownloader.storageVolumeIdOf(item)
 
@@ -715,11 +741,14 @@ object DownloadsRepository {
         return StorageMoveResult.Done(moved = moved, failed = failed)
     }
 
-    /** After everything was moved to the setting's storage, the unfinished downloads follow the setting too. */
+    /**
+     * After everything was moved to the setting's storage, the unfinished downloads follow the setting too.
+     * Those on a storage that is gone were not moved, and go on waiting for it.
+     */
     private fun forgetChosenStorage(): Unit = locked {
         val updated = _uiState.value.items.map { item ->
             val onDevice = item.driveId == null && item.moveToDriveId == null
-            if (item.status != DownloadStatus.Completed && onDevice) item.copy(chosenStorageId = null) else item
+            if (item.status != DownloadStatus.Completed && onDevice && !needsMissingStorage(item)) item.copy(chosenStorageId = null) else item
         }
         if (updated != _uiState.value.items) {
             publish(updated)
@@ -1017,6 +1046,7 @@ object DownloadsRepository {
             .let(::removeDownloads)
         normalized.filter { it.status == DownloadStatus.Downloading && it.id !in activeHandles }
             .forEach(::startDownload)
+        resumeWaitingForStorage()
         resumeWaitingForSpace()
     }
 

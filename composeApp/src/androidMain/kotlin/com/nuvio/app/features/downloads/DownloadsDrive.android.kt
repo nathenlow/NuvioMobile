@@ -125,9 +125,10 @@ internal actual object DownloadsDrive {
         val unapproved = removableVolumes(context)
             .firstOrNull { it.uuid !in allowed && it.uuid !in dismissed }
             ?.getDescription(context)
+        val cards = AndroidDownloadStorage.volumes(context).filter { it.removable }.mapTo(hashSetOf()) { it.id }
         // What left with a drive goes at once; what is on a new one follows when it has been read.
         _state.update { current ->
-            DriveState(drives, unapproved, current.items.filter { item -> drives.any { it.id == item.driveId } })
+            DriveState(drives, unapproved, current.items.filter { item -> drives.any { it.id == item.driveId } }, cards)
         }
         synchronized(this) {
             scanJob?.cancel()

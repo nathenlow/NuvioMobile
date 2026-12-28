@@ -174,7 +174,7 @@ fun DownloadStorageSheet(onDismiss: () -> Unit) {
 private fun StorageRows(
     volumes: List<DownloadStorageVolume>,
     driveState: DriveState,
-    selectedId: String,
+    selectedId: String?,
     onSelect: (DownloadStorageVolume) -> Unit,
     /** How many downloads each storage holds, where that is worth showing. */
     counts: Map<String, Int>? = null,
@@ -254,16 +254,19 @@ internal fun effectiveStorageId(chosenId: String?, volumes: List<DownloadStorage
 /** An SD card is listed as a drive instead once the user allows a folder on it. */
 private fun sameCardAsDrive(volumeId: String): String = driveVolumeId(volumeId.removePrefix("volume:"))
 
-/** Pick where one page's downloads are saved. The setting stays as it is. */
+/** Pick where some downloads are saved. The setting stays as it is. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChooseDownloadStorageSheet(
-    selectedId: String,
+    /** Null when nothing is chosen yet. */
+    selectedId: String?,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
+    title: String = stringResource(Res.string.bulk_download_storage_title),
+    description: String = stringResource(Res.string.bulk_download_storage_description),
 ) {
     val driveState by DownloadsDrive.state.collectAsStateWithLifecycle()
-    val volumes = remember(driveState.drives) { DownloadsRepository.storageVolumes() }
+    val volumes = remember(driveState) { DownloadsRepository.storageVolumes() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val dismiss: () -> Unit = {
@@ -277,14 +280,14 @@ internal fun ChooseDownloadStorageSheet(
                 .padding(bottom = nuvioSafeBottomPadding(16.dp)),
         ) {
             Text(
-                text = stringResource(Res.string.bulk_download_storage_title),
+                text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
             Text(
-                text = stringResource(Res.string.bulk_download_storage_description),
+                text = description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),

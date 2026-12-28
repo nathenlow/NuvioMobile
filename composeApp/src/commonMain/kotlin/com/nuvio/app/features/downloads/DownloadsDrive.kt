@@ -19,6 +19,8 @@ data class DriveState(
     val unapprovedLabel: String? = null,
     /** Finished downloads found on the connected drives. */
     val items: List<DownloadItem> = emptyList(),
+    /** The connected cards by storage id, whether or not a folder on them was allowed. */
+    val cards: Set<String> = emptySet(),
 )
 
 internal expect object DownloadsDrive {

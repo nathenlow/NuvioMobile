@@ -12,10 +12,27 @@ internal class CardContext : ContextWrapper(RuntimeEnvironment.getApplication())
     private val card = File(cacheDir, "card").apply { mkdirs() }
 
     init {
-        ShadowEnvironment.setExternalStorageState(card, Environment.MEDIA_MOUNTED)
+        connect(true)
     }
+
+    fun connect(connected: Boolean) = ShadowEnvironment.setExternalStorageState(
+        card,
+        if (connected) Environment.MEDIA_MOUNTED else Environment.MEDIA_UNMOUNTED,
+    )
 
     override fun getApplicationContext(): Context = this
 
     override fun getExternalFilesDirs(type: String?): Array<File?> = arrayOf(super.getExternalFilesDir(type), card)
+}
+
+/** Starts the downloads on [context]. They live as long as the app, so they may still hold another test's device. */
+internal fun connectFreshly(context: CardContext) {
+    fun forget(owner: Any, field: String) =
+        owner.javaClass.getDeclaredField(field).apply { isAccessible = true }.set(owner, null)
+    forget(DownloadsPlatformDownloader, "downloadScheduler")
+    forget(DownloadsDrive, "appContext")
+    forget(DownloadsRepository, "driveJob")
+    DownloadsStorage.initialize(context)
+    DownloadsPlatformDownloader.initialize(context)
+    DownloadsRepository.onProfileChanged()
 }

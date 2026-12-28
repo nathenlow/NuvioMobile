@@ -31,6 +31,11 @@ internal actual object DownloadsPlatformDownloader {
         DownloadsDrive.initialize(context)
     }
 
+    /** Android starts downloads only while the app is on screen, so those it refused before start now. */
+    fun onAppVisible() {
+        downloadScheduler?.pump()
+    }
+
     actual fun onStorageMoveStarted() {
         appContext?.let(DownloadsMoveWorker::start)
     }
@@ -162,6 +167,12 @@ internal actual object DownloadsPlatformDownloader {
         }?.id
     }
 
+    actual fun boundStorageIdOf(item: DownloadItem): String =
+        item.driveId ?: downloadScheduler?.volumeIdOf(item) ?: AndroidDownloadStorage.INTERNAL_ID
+
+    actual fun isStorageConnected(item: DownloadItem): Boolean =
+        item.driveId?.let(::isDriveConnected) ?: (downloadScheduler?.volumeOf(item) != null)
+
     actual fun isOnDisconnectedStorage(localFileUri: String?): Boolean {
         val context = appContext ?: return false
         DownloadsDrive.parseVideoUri(context, localFileUri)?.let { (driveId, _) -> return !isDriveConnected(driveId) }
@@ -178,9 +189,11 @@ internal actual object DownloadsPlatformDownloader {
                 ?: error("That storage is not connected")
             check(target.directory.isDirectory || target.directory.mkdirs()) { "Cannot create the downloads folder" }
             val video = item.localFileUri?.toLocalFileOrNull()?.takeIf { it.exists() }
-            val sourceDir = video?.parentFile ?: AndroidDownloadStorage.directoryFor(context, item)
+            val sourceDir = video?.parentFile ?: downloadScheduler?.volumeOf(item)?.directory
+                ?: error("That storage is not connected")
             if (sourceDir.canonicalPath == target.directory.canonicalPath) return@withContext item
             moveDownloadFiles(item.fileName, sourceDir, target.directory, onBytes)
+            downloadScheduler?.onMoved(item, volumeId)
             val moved = File(target.directory, item.fileName)
             if (item.status == DownloadStatus.Completed && moved.exists()) {
                 item.copy(localFileUri = moved.toURI().toString())
