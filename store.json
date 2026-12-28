@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.13",
+          "buildVersion": "200",
+          "date": "2026-12-28T11:34:39Z",
+          "localizedDescription": "## Highlights\n\nThis release has the latest changes from upstream (1.1.0-beta.12), a choice of storage per download, and the fixes from a new review.\n\n**Downloads**\n\n- The page that finds streams for episodes shows where they will be saved. Tap it to choose another storage for those downloads.\n- Android: when an SD card or USB drive is taken out, its downloads wait for it and the others carry on. You can also change their storage or cancel them.\n- Switching profile while downloads are being moved no longer loses a video.\n- Downloading an episode to a drive again replaces the older file there.\n- iPhone: a move to a USB drive that fails is no longer repeated without end, and Nuvio tells you about it.\n- The folder button on the Downloads page is gone, as it couldn't open the folder.\n\n**Player**\n\n- Changing the source or player engine continues where you really were, also after going back to the start or after an error.\n- The audio track is kept when a subtitle makes the player start again.\n- Skip times are looked up again after a failed request, and Auto Sync is more accurate for sparse subtitles.\n- iPhone: the torrent engine is updated to 0.1.9.\n\n**Add-ons and collections**\n\n- Add-on changes made on this device are combined with the latest list on the server, and the list stays in place while you are being signed in.\n- \"Replace Collections\" replaces your collections with the imported ones. In 1.0.12 an import added to them.\n- Folders and lists no longer load forever when an add-on is missing or a page fails.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.12...v1.0.13\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.13/nuvio-1.0.13-full-release.ipa",
+          "size": 95143318,
+          "sha256": "6078a8a596507809e3dafb54094845b4e2855bb75cd118c3efabd75d2bd5c507",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.12",
           "buildVersion": "199",
           "date": "2026-12-27T03:29:13Z",
