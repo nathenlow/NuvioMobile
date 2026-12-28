@@ -44,8 +44,13 @@ prepare_usenet_engine() {
 
 prepare_usenet_engine
 
+# Worktrees share this copy, so it can be from an older release than this checkout needs. A copy built
+# locally has no stamp and is replaced as well; set NUVIO_ENGINE_ROOT to keep using one.
+engine_stamp="${engine_root}/platform/apple/.nuvio-engine-checksum"
 if [[ -f "${engine_framework}/Info.plist" ]]; then
-    exit 0
+    if [[ -n "${NUVIO_ENGINE_ROOT:-}" || "$(cat "${engine_stamp}" 2>/dev/null)" == "${engine_checksum}" ]]; then
+        exit 0
+    fi
 fi
 
 temporary_directory="$(mktemp -d "${TMPDIR:-/tmp}/nuvio-ios-dependencies.XXXXXX")"
@@ -76,4 +81,10 @@ if [[ ! -f "${source_framework}/ios-arm64/libCNuvioEngine.a" ]]; then
 fi
 
 mkdir -p "$(dirname "${engine_framework}")"
+if [[ -e "${engine_framework}" ]]; then
+    previous_framework="${engine_framework}.previous-$(date +%Y%m%d%H%M%S)"
+    mv "${engine_framework}" "${previous_framework}"
+    echo "Kept the previous Nuvio Engine at ${previous_framework}"
+fi
 ditto "${source_framework}" "${engine_framework}"
+printf '%s\n' "${engine_checksum}" > "${engine_stamp}"
