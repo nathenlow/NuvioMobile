@@ -99,7 +99,9 @@ internal fun NotEnoughSpaceSheet(
     val fitting = countThatFit(sizes, room.free)
 
     // The other side of a split: a connected drive, or the device when a drive is the chosen storage.
-    val otherId = if (isDriveVolumeId(selectedId)) "internal" else driveState.drives.firstOrNull()?.id
+    val otherId = if (isDriveVolumeId(selectedId)) "internal" else driveState.drives
+        // A folder allowed on the selected SD card is the same storage.
+        .firstOrNull { selectedId != "volume:" + driveUuid(it.id) }?.id
     val other = remember(downloads.items, driveState, otherId) { otherId?.let(::downloadRoom) }
 
     val watched = remember(downloads.items, progress) {

@@ -1,13 +1,19 @@
 package com.nuvio.app.features.downloads
 
 import android.os.Looper
+import androidx.work.Configuration
+import androidx.work.WorkManager
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
 import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -110,6 +116,68 @@ class MissingStorageTest {
         server.enqueue(MockResponse().setBody("complete video"))
         runBlocking { scheduler.execute(transfer) { } }
         assertEquals("complete video", File(internal, "changed.mkv").readText())
+    }
+
+    @Test
+    fun whatIsLeftOnTheCardIsDeletedWhenItIsBack() {
+        val cancelled = item("cancelled")
+        halfOnCard(cancelled)
+        run(cancelled)
+        scheduler.remove(cancelled.fileName)
+
+        context.connect(true)
+        val sentElsewhere = item("elsewhere")
+        halfOnCard(sentElsewhere)
+        run(sentElsewhere)
+        server.enqueue(MockResponse().setBody("complete video"))
+        scheduler.enqueue(sentElsewhere.copy(chosenStorageId = AndroidDownloadStorage.INTERNAL_ID))
+
+        val left = listOf("cancelled.mkv.part", "elsewhere.mkv.part").map { File(card.directory, it) }
+        context.connect(true)
+        runBlocking { scheduler.deleteAbandoned() }
+        assertTrue(left.none { it.exists() })
+    }
+
+    @Test
+    fun movingToAnotherProfileDuringAMoveKeepsTheVideo() {
+        val video = File(internal, "moving.mkv").apply {
+            parentFile!!.mkdirs()
+            writeText("video")
+        }
+        val item = item("moving").copy(status = DownloadStatus.Completed, localFileUri = video.toURI().toString())
+        scheduler.store.begin(item)
+        scheduler.store.update(item.fileName, scheduler.store.get(item.fileName)!!.generation) { it.copy(item = item) }
+        DownloadsStorage.savePayload(1, """{"items":[${Json.encodeToString(item)}]}""")
+        ProfileRepository.clearInMemory()
+        DownloadsRepository.onProfileChanged()
+        runCatching { WorkManager.initialize(context, Configuration.Builder().build()) }
+        val result = CompletableFuture<StorageMoveResult>()
+        val storeLock = scheduler.store.javaClass.getDeclaredField("lock").apply { isAccessible = true }.get(scheduler.store)!!
+        try {
+            // The move stops right after the files, before the list is updated.
+            synchronized(storeLock) {
+                DownloadsRepository.startMoveToStorage(card.id, { result.complete(it) })
+                val moved = File(card.directory, video.name)
+                val deadline = System.currentTimeMillis() + 5_000
+                while (!moved.exists() && System.currentTimeMillis() < deadline) Thread.sleep(5)
+                assertTrue(moved.exists())
+                ProfileRepository.selectProfile(2)
+                DownloadsRepository.onProfileChanged()
+            }
+            assertEquals(StorageMoveResult.Done(moved = 1, failed = 0), result.get(5, TimeUnit.SECONDS))
+            assertTrue(File(card.directory, video.name).exists())
+            assertTrue(DownloadsRepository.uiState.value.items.isEmpty())
+
+            ProfileRepository.selectProfile(1)
+            DownloadsRepository.onProfileChanged()
+            val listed = DownloadsRepository.uiState.value.items.single()
+            assertEquals(File(card.directory, video.name).toURI().toString(), listed.localFileUri)
+        } finally {
+            ProfileRepository.clearInMemory()
+            DownloadsStorage.savePayload(1, null)
+            DownloadsStorage.savePayload(2, null)
+            DownloadsRepository.onProfileChanged()
+        }
     }
 
     @Test

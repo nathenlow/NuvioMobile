@@ -42,7 +42,11 @@ internal class AndroidDownloadStore(private val directory: File) {
     fun begin(item: DownloadItem): AndroidDownloadTransfer = synchronized(lock) {
         val previous = get(item.fileName)?.takeIf { it.item.id == item.id }
         if (previous?.item?.status == DownloadStatus.Downloading) return@synchronized previous
-        val sameStorage = previous?.item?.chosenStorageId == item.chosenStorageId && previous?.item?.driveId == item.driveId
+        // Another storage was chosen since: that one counts, also if the old one comes back first. Without
+        // a choice it goes on where it started.
+        val storageId = item.chosenStorageId?.takeUnless(::isDriveVolumeId)
+            ?: previous?.storageId?.takeIf { item.driveId == null }
+        val sameStorage = previous?.storageId == storageId && previous?.item?.driveId == item.driveId
         val transfer = AndroidDownloadTransfer(
             item = item.copy(
                 status = DownloadStatus.Downloading,
@@ -54,8 +58,7 @@ internal class AndroidDownloadStore(private val directory: File) {
             jobId = previous?.jobId?.takeIf { id -> state.value.values.none { it.carrierJobId == id } } ?: nextJobId(),
             generation = UUID.randomUUID().toString(),
             validator = previous?.validator?.takeIf { sameStorage },
-            // Another storage was chosen since: that one counts, also if the old one comes back first.
-            storageId = if (sameStorage) previous?.storageId else item.chosenStorageId?.takeUnless(::isDriveVolumeId),
+            storageId = storageId,
         )
         save(transfer)
         transfer
