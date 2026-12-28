@@ -43,6 +43,9 @@ internal class ReachedPlaybackPosition {
         if (!hasRendered) reachedMs = targetMs
     }
 
+    /** Where another source or engine goes on: 0 counts when the viewer went there. Null before anything has shown. */
+    fun resumeMs(): Long? = seekTargetMs ?: reachedMs.takeIf { hasRendered }
+
     /** [snapshot] with an end that came early marked as such, at the position playback got to. */
     fun resolve(snapshot: PlayerPlaybackSnapshot): PlayerPlaybackSnapshot {
         val durationMs = snapshot.durationMs

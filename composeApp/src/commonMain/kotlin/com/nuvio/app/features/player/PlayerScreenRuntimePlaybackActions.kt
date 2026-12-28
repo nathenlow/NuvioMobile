@@ -48,7 +48,9 @@ internal fun PlayerScreenRuntime.updatePlaybackSnapshot(
         reported
     }
     if (playbackSnapshotKey != playbackKey) reachedPosition.onLoad(activeInitialPositionMs.coerceAtLeast(0L))
-    playbackSnapshot = reachedPosition.resolve(timed)
+    // An engine that failed or has not opened the file yet is at no position; 0 is not where playback got to.
+    val hasNoFile = reported.durationMs <= 0L && reported.positionMs <= 0L && !reported.isEnded
+    playbackSnapshot = if (hasNoFile) timed else reachedPosition.resolve(timed)
     playbackSnapshotKey = playbackKey
     playbackSnapshotMark = TimeSource.Monotonic.markNow()
     val targetPositionMs = scrubbingPositionMs ?: return true
@@ -116,9 +118,8 @@ internal val PlayerScreenRuntime.playbackSession: WatchProgressPlaybackSession
  * Position the current source has reached, or null while it is still opening. The initial seek alone
  * does not tell: Android marks it as applied before the video has loaded.
  */
-internal fun PlayerScreenRuntime.reachedPositionMs(): Long? = playbackSnapshot.positionMs.takeIf {
-    it > 0L && initialSeekApplied && playbackSnapshotKey == activePlaybackKey
-}
+internal fun PlayerScreenRuntime.reachedPositionMs(): Long? =
+    if (initialSeekApplied && playbackSnapshotKey == activePlaybackKey) reachedPosition.resumeMs() else null
 
 /** Starts the next source or engine at [reachedPositionMs], or at the pending resume position if it is null. */
 internal fun PlayerScreenRuntime.continueFrom(reachedPositionMs: Long?) {

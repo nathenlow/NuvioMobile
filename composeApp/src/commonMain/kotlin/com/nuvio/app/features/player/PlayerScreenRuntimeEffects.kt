@@ -205,6 +205,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         playerControllerSourceUrl = null
         playbackSnapshot = PlayerPlaybackSnapshot()
         initialLoadCompleted = false
+        // The same torrent started again also gets a new player, which has to go to the resume position.
+        initialSeekApplied = activeInitialPositionMs <= 0L && (activeInitialProgressFraction ?: 0f) <= 0f
 
         try {
             val localUrl = P2pStreamingEngine.startStream(
@@ -457,6 +459,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             return@LaunchedEffect
         }
 
+        reachedPosition.onSeek(targetPositionMs)
         controller.seekTo(targetPositionMs)
         initialSeekApplied = true
     }

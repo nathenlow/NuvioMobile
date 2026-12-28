@@ -235,7 +235,7 @@ class PlayerScreenRuntimeStateTest {
 
         runtime.initialSeekApplied = true
         runtime.updatePlaybackSnapshot(
-            PlayerPlaybackSnapshot(isPlaying = true, positionMs = 442_000L, durationMs = 1_200_000L),
+            PlayerPlaybackSnapshot(isLoading = false, isPlaying = true, positionMs = 442_000L, durationMs = 1_200_000L),
         )
 
         assertEquals(442_000L, runtime.currentLaunch(testPlayerLaunch()).initialPositionMs)
@@ -254,6 +254,35 @@ class PlayerScreenRuntimeStateTest {
         runtime.continueFrom(runtime.reachedPositionMs())
         assertEquals(400_000L, runtime.activeInitialPositionMs)
     }
+
+    @Test
+    fun nextSourceStartsAtTheBeginningWhenTheViewerWentBackThere() {
+        val runtime = PlayerScreenRuntime(testPlayerScreenArgs().copy(initialPositionMs = 351_000L))
+        runtime.initialSeekApplied = true
+        runtime.updatePlaybackSnapshot(playing(400_000L))
+
+        runtime.reachedPosition.onSeek(0L)
+        runtime.updatePlaybackSnapshot(playing(0L))
+
+        runtime.continueFrom(runtime.reachedPositionMs())
+        assertEquals(0L, runtime.activeInitialPositionMs)
+    }
+
+    @Test
+    fun anEngineThatFailsKeepsThePositionItReached() {
+        val runtime = PlayerScreenRuntime(testPlayerScreenArgs())
+        runtime.initialSeekApplied = true
+        runtime.updatePlaybackSnapshot(playing(400_000L))
+
+        // What an engine without a file reports.
+        runtime.updatePlaybackSnapshot(PlayerPlaybackSnapshot(isLoading = false))
+
+        runtime.continueFrom(runtime.reachedPositionMs())
+        assertEquals(400_000L, runtime.activeInitialPositionMs)
+    }
+
+    private fun playing(positionMs: Long) =
+        PlayerPlaybackSnapshot(isLoading = false, isPlaying = true, positionMs = positionMs, durationMs = 1_200_000L)
 
     @Test
     fun restoredLaunchFollowsTheActiveEpisode() {
