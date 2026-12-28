@@ -36,9 +36,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,8 +80,6 @@ import nuvio.composeapp.generated.resources.downloads_delete_title
 import nuvio.composeapp.generated.resources.downloads_empty_message
 import nuvio.composeapp.generated.resources.downloads_empty_title
 import nuvio.composeapp.generated.resources.downloads_episodes
-import nuvio.composeapp.generated.resources.downloads_open_directory
-import nuvio.composeapp.generated.resources.downloads_open_directory_failed
 import nuvio.composeapp.generated.resources.downloads_cancel_all
 import nuvio.composeapp.generated.resources.downloads_cancel_all_message
 import nuvio.composeapp.generated.resources.downloads_cancel_all_title
@@ -164,7 +160,6 @@ fun DownloadsScreen(
             )
         }
     }
-    val openDownloadsDirectoryFailedText = stringResource(Res.string.downloads_open_directory_failed)
     val selectedShowTitle = remember(selectedShowId, uiState.items) {
         selectedShowId?.let { showId ->
             uiState.items.firstOrNull { it.isEpisode && it.parentMetaId == showId }?.title
@@ -191,21 +186,6 @@ fun DownloadsScreen(
                         onBackFromShow?.invoke() ?: run { selectedShowId = null }
                     } else {
                         onBack()
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            if (!DownloadsPlatformDownloader.openDownloadsDirectory()) {
-                                NuvioToastController.show(openDownloadsDirectoryFailedText)
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Folder,
-                            contentDescription = stringResource(Res.string.downloads_open_directory),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
                     }
                 },
             )
