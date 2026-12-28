@@ -93,15 +93,20 @@ object DownloadsRepository {
         if (merged != _uiState.value.items) {
             _uiState.value = _uiState.value.copy(items = merged)
         }
-        val (listed, unread) = finishedOnDrive.partition { finished -> driveItems.any { it.id == finished.id } }
-        finishedOnDrive = unread
-        listed.forEach(::removeReplacedCopies)
+        removeCopiesReplacedOnDrive()
         val connected = state.drives.mapTo(hashSetOf()) { it.id }
         failedMoves.values.retainAll(connected)
         reportedMoves.values.retainAll(connected)
         resumeWaitingForStorage()
         resumeWaitingForSpace()
         movePendingToDrive()
+    }
+
+    /** For those that finished straight to a drive while the list was not loaded, once the drive lists them. */
+    private fun removeCopiesReplacedOnDrive() {
+        val (listed, unread) = finishedOnDrive.partition { finished -> driveItems.any { it.id == finished.id } }
+        finishedOnDrive = unread
+        listed.forEach(::removeReplacedCopies)
     }
 
     /** Starts downloads whose card or drive is back. */
@@ -173,7 +178,10 @@ object DownloadsRepository {
                     throw error
                 } catch (error: Throwable) {
                     // It stays on the device. The failed copy changed the drive, so that is no reason to try again.
-                    locked { failedMoves[item.id] = drive.id }
+                    // When the drive was pulled, the next connection is.
+                    locked {
+                        if (DownloadsDrive.state.value.drives.any { it.id == drive.id }) failedMoves[item.id] = drive.id
+                    }
                     reportStuckMove(item, drive)
                     continue
                 }
@@ -714,19 +722,20 @@ object DownloadsRepository {
     private suspend fun moveToStorage(volumeId: String, ids: Set<String>?): StorageMoveResult {
         ensureLoaded()
         DownloadsDrive.updateSpace()
-        val owner = listProfileId
         val target = DownloadsPlatformDownloader.storageVolumes().firstOrNull { it.id == volumeId }
             ?: return StorageMoveResult.NotConnected
         // Moving everything moves unfinished files too, so nothing may be writing them.
         if (ids == null && _uiState.value.items.any { it.status == DownloadStatus.Downloading }) {
             return StorageMoveResult.ActiveDownloads
         }
-        val toMove = if (ids == null) {
-            downloadsOutsideStorage(volumeId)
-        } else {
-            _uiState.value.items.filter { item ->
-                item.id in ids && item.status == DownloadStatus.Completed &&
-                    DownloadsPlatformDownloader.storageVolumeIdOf(item) != volumeId
+        val (owner, toMove) = locked {
+            listProfileId to if (ids == null) {
+                downloadsOutsideStorage(volumeId)
+            } else {
+                _uiState.value.items.filter { item ->
+                    item.id in ids && item.status == DownloadStatus.Completed &&
+                        DownloadsPlatformDownloader.storageVolumeIdOf(item) != volumeId
+                }
             }
         }
         if (toMove.isEmpty()) return StorageMoveResult.Done(moved = 0, failed = 0)
@@ -1115,6 +1124,7 @@ object DownloadsRepository {
             .distinctBy { it.id }
             .let(::removeDownloads)
         finishedOnDrive = normalized.filter { it.isOnDriveLibrary }
+        removeCopiesReplacedOnDrive()
         normalized.filter { it.status == DownloadStatus.Downloading && it.id !in activeHandles }
             .forEach(::startDownload)
         resumeWaitingForStorage()

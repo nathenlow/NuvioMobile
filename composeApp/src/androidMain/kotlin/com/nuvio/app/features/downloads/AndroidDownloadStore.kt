@@ -43,9 +43,9 @@ internal class AndroidDownloadStore(private val directory: File) {
         val previous = get(item.fileName)?.takeIf { it.item.id == item.id }
         if (previous?.item?.status == DownloadStatus.Downloading) return@synchronized previous
         // Another storage was chosen since: that one counts, also if the old one comes back first. Without
-        // a choice it goes on where it started.
+        // a choice it goes on where it started, unless that was only the choice that has been taken back.
         val storageId = item.chosenStorageId?.takeUnless(::isDriveVolumeId)
-            ?: previous?.storageId?.takeIf { item.driveId == null }
+            ?: previous?.storageId?.takeIf { item.driveId == null && it != previous.item.chosenStorageId }
         val sameStorage = previous?.storageId == storageId && previous?.item?.driveId == item.driveId
         val transfer = AndroidDownloadTransfer(
             item = item.copy(

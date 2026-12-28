@@ -119,6 +119,18 @@ class MissingStorageTest {
     }
 
     @Test
+    fun aChoiceTakenBackBeforeTheDownloadStartedIsForgotten() {
+        DownloadsStorage.saveStorageVolumeId(AndroidDownloadStorage.INTERNAL_ID)
+        val chosen = item("queued", chosen = card.id)
+        scheduler.store.begin(chosen)
+        scheduler.pause(chosen.fileName)
+
+        server.enqueue(MockResponse().setBody("complete video"))
+        run(chosen.copy(chosenStorageId = null))
+        assertTrue(File(internal, "queued.mkv").exists())
+    }
+
+    @Test
     fun whatIsLeftOnTheCardIsDeletedWhenItIsBack() {
         val cancelled = item("cancelled")
         halfOnCard(cancelled)

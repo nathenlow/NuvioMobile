@@ -242,6 +242,7 @@ class AndroidDownloadLifecycleTest {
 
     @Test
     fun verifyingLeavesTheDownloadsOfOtherProfilesAlone(): Unit = runBlocking {
+        forgetDevice()
         val context = RuntimeEnvironment.getApplication()
         DownloadsPlatformDownloader.initialize(context)
         val scheduler = DownloadsPlatformDownloader.scheduler(context)

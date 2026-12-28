@@ -175,7 +175,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val transfer = store.begin(item)
         val existing = previous?.generation == transfer.generation
         previous?.takeIf { it.item.status != DownloadStatus.Completed }?.boundStorageId
-            ?.takeIf { it != transfer.boundStorageId }?.let { left ->
+            ?.takeIf { transfer.boundStorageId != null && it != transfer.boundStorageId }?.let { left ->
                 abandonPart(item.fileName, left)
                 cleanUpAbandoned()
             }

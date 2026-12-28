@@ -27,12 +27,16 @@ internal class CardContext : ContextWrapper(RuntimeEnvironment.getApplication())
 
 /** Starts the downloads on [context]. They live as long as the app, so they may still hold another test's device. */
 internal fun connectFreshly(context: CardContext) {
+    forgetDevice()
+    DownloadsStorage.initialize(context)
+    DownloadsPlatformDownloader.initialize(context)
+    DownloadsRepository.onProfileChanged()
+}
+
+internal fun forgetDevice() {
     fun forget(owner: Any, field: String) =
         owner.javaClass.getDeclaredField(field).apply { isAccessible = true }.set(owner, null)
     forget(DownloadsPlatformDownloader, "downloadScheduler")
     forget(DownloadsDrive, "appContext")
     forget(DownloadsRepository, "driveJob")
-    DownloadsStorage.initialize(context)
-    DownloadsPlatformDownloader.initialize(context)
-    DownloadsRepository.onProfileChanged()
 }
