@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +35,9 @@ import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.ui.nuvioTypeScale
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.downloads_cancel_download
 import nuvio.composeapp.generated.resources.downloads_cancel_series_action
+import nuvio.composeapp.generated.resources.downloads_change_storage
 import nuvio.composeapp.generated.resources.downloads_move_episode_to_top
 import nuvio.composeapp.generated.resources.downloads_move_series_to_top
 import nuvio.composeapp.generated.resources.downloads_switch_stream
@@ -62,6 +65,8 @@ internal fun DownloadActionSheet(
     onCancelSeries: (() -> Unit)? = null,
     /** Offered for a download that is not finished: restart it with another stream of the episode. */
     onSwitchStream: (() -> Unit)? = null,
+    /** Offered in place of resuming for a download whose card or drive is gone. */
+    onChangeStorage: (() -> Unit)? = null,
     moves: List<DownloadMove> = emptyList(),
     onMove: (DownloadMove) -> Unit = {},
 ) {
@@ -92,7 +97,13 @@ internal fun DownloadActionSheet(
         ) {
             DownloadSheetHeader(item = item, watchStatus = watchStatus)
             NuvioBottomSheetDivider()
-            when (item.status) {
+            if (onChangeStorage != null) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.SdStorage,
+                    title = stringResource(Res.string.downloads_change_storage),
+                    onClick = { dismissAfter(onChangeStorage) },
+                )
+            } else when (item.status) {
                 DownloadStatus.Completed -> NuvioBottomSheetActionRow(
                     icon = Icons.Rounded.PlayArrow,
                     title = stringResource(
@@ -152,7 +163,9 @@ internal fun DownloadActionSheet(
             )
             NuvioBottomSheetActionRow(
                 icon = Icons.Rounded.DeleteOutline,
-                title = stringResource(Res.string.action_delete),
+                title = stringResource(
+                    if (onChangeStorage != null) Res.string.downloads_cancel_download else Res.string.action_delete,
+                ),
                 onClick = { dismissAfter(onDelete) },
             )
         }

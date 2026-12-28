@@ -59,9 +59,32 @@ internal class AndroidDownloadScheduler(val context: Context) {
             .filter { it.item.status == DownloadStatus.Downloading && !it.queued && !hasJob(it) }
             .forEach { transfer ->
                 store.update(transfer.item.fileName, transfer.generation) {
-                    it.copy(item = it.item.copy(status = DownloadStatus.Paused, errorMessage = null), carrierJobId = null)
+                    it.copy(item = stopped(it.item), carrierJobId = null)
                 }
             }
+    }
+
+    /** Android stops an app that was writing to a card as it is pulled, so the reason is looked up here. */
+    private fun stopped(item: DownloadItem): DownloadItem =
+        item.copy(status = DownloadStatus.Paused, errorMessage = null, waitingForDrive = !isStorageConnected(item))
+
+    /** The storage a download on the device or a card belongs to, connected or not. */
+    fun volumeIdOf(item: DownloadItem): String = AndroidDownloadStorage.volumeIdFor(context, item, startedOn(item))
+
+    /** The storage a download on the device or a card is written to, or null while it is not connected. */
+    fun volumeOf(item: DownloadItem): AndroidStorageVolume? =
+        AndroidDownloadStorage.volumeFor(context, item, startedOn(item))
+
+    fun isStorageConnected(item: DownloadItem): Boolean =
+        item.driveId?.let { DownloadsDrive.root(context, it) != null } ?: (volumeOf(item) != null)
+
+    private fun startedOn(item: DownloadItem): String? =
+        store.get(item.fileName)?.takeIf { it.item.id == item.id }?.storageId
+
+    /** The files of a download were moved to [volumeId], so it goes on there. */
+    fun onMoved(item: DownloadItem, volumeId: String) {
+        val transfer = store.get(item.fileName)?.takeIf { it.item.id == item.id } ?: return
+        store.update(item.fileName, transfer.generation) { it.copy(storageId = volumeId) }
     }
 
     @RequiresApi(34)
@@ -83,7 +106,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
             .filter {
                 it.item.fileName != transfer.item.fileName && it.item.status == DownloadStatus.Downloading &&
                     !it.queued && it.item.driveId == transfer.item.driveId &&
-                    (it.item.driveId != null || AndroidDownloadStorage.directoryFor(context, it.item) == directory)
+                    (it.item.driveId != null || volumeOf(it.item)?.directory == directory)
             }
             .sumOf { other -> other.item.totalBytes?.let { (it - other.item.downloadedBytes).coerceAtLeast(0L) } ?: 0L }
 
@@ -121,7 +144,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
             }
             return store.get(item.fileName) ?: transfer
         }
-        schedule(transfer, existing)
+        // One that waited for its storage or for room starts on its own, also with the app out of sight. If
+        // Android refuses that, it stays in line until the app is opened.
+        val startsByItself = previous?.item?.let { it.waitingForDrive || it.waitingForSpace } == true
+        schedule(transfer, existing, strict = !startsByItself)
         return store.get(item.fileName) ?: transfer
     }
 
@@ -246,7 +272,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
         if (transfer.item.status == DownloadStatus.Downloading && !transfer.queued && Build.VERSION.SDK_INT >= 34 &&
             !hasJob(transfer)) {
             pause(item.fileName)
-            transfer = store.get(item.fileName) ?: transfer
+            transfer = store.get(item.fileName)?.let { paused ->
+                store.update(item.fileName, paused.generation) { it.copy(item = stopped(it.item)) }
+            } ?: transfer
         }
         // The list also knows when the storage chosen for it was given up by a move.
         return transfer.item.copy(chosenStorageId = item.chosenStorageId)
@@ -314,13 +342,15 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val fileName = transfer.item.fileName
         if (!isActive(transfer)) return@withLock false
         // A download continues where it started, even if the chosen storage changed since.
-        val directory = AndroidDownloadStorage.directoryFor(context, transfer.item)
+        val storage = volumeOf(transfer.item)
         val driveId = transfer.item.driveId
         val drive = driveId?.let { DownloadsDrive.root(context, it) }
-        if (driveId != null && drive == null) {
-            waitForDrive(transfer)
+        if (if (driveId != null) drive == null else storage == null) {
+            waitForStorage(transfer)
             return@withLock false
         }
+        // A download to a drive only needs a folder on the device to stand in for the drive's.
+        val directory = (storage ?: AndroidDownloadStorage.currentVolume(context)).directory
         if (drive != null) DriveFiles.bind(context)
         val volume = drive?.directory ?: directory.apply { mkdirs() }
         // A drive that does not report its size cannot be checked.
@@ -351,7 +381,13 @@ internal class AndroidDownloadScheduler(val context: Context) {
             val target = drive?.let { DriveDownloadTarget(context, it, fileName) }
             val alreadyWritten = target?.partialLength() ?: File(directory, "$fileName.part").length()
             val onHeaders = { total: Long?, validator: String? ->
-                updateActive(transfer) { it.copy(validator = validator, item = it.item.copy(totalBytes = total)) }
+                updateActive(transfer) {
+                    it.copy(
+                        validator = validator,
+                        storageId = storage?.id?.takeIf { driveId == null },
+                        item = it.item.copy(totalBytes = total),
+                    )
+                }
                 // Stop before filling the storage with a video that cannot fit in it, next to the ones under way.
                 if (total != null && room() != Long.MAX_VALUE &&
                     total - alreadyWritten > room() - reservedByOthers(transfer, directory)
@@ -439,8 +475,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             if (!isActive(transfer)) return@withLock false
-            if (driveId != null && DownloadsDrive.root(context, driveId) == null) {
-                waitForDrive(transfer)
+            if (!isStorageConnected(transfer.item)) {
+                waitForStorage(transfer)
                 return@withLock false
             }
             if (error is DownloadNoSpaceException || error.message?.contains("ENOSPC") == true || room() <= 0L) {
@@ -456,8 +492,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
         }
     }
 
-    /** The drive is not there: the download stops, and starts again when the drive is back. */
-    private fun waitForDrive(transfer: AndroidDownloadTransfer) {
+    /** Its card or drive is not there: the download stops, and starts again when that is back. */
+    private fun waitForStorage(transfer: AndroidDownloadTransfer) {
         updateActive(transfer) {
             it.copy(
                 queued = false,

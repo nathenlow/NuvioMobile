@@ -57,10 +57,7 @@ internal fun pendingBytes(items: List<DownloadItem>, volumeId: String, boundFor:
 internal fun downloadRoom(volumeId: String): DownloadRoom {
     val volumes = DownloadsRepository.storageVolumes()
     val volume = volumes.firstOrNull { it.id == volumeId } ?: return DownloadRoom(null, 0L)
-    val connected = volumes.mapTo(hashSetOf()) { it.id }
-    val pending = pendingBytes(DownloadsRepository.uiState.value.items, volumeId) {
-        DownloadsRepository.storageBoundFor(it, connected)
-    }
+    val pending = pendingBytes(DownloadsRepository.uiState.value.items, volumeId, DownloadsRepository::storageBoundFor)
     return DownloadRoom(volume, (volume.freeBytes - pending - DOWNLOAD_SPACE_MARGIN_BYTES).coerceAtLeast(0L))
 }
 

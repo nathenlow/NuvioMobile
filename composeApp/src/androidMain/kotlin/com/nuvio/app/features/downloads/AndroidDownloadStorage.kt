@@ -63,16 +63,25 @@ internal object AndroidDownloadStorage {
     }
 
     /**
-     * The folder a download's files are in. A download keeps working where it started even after the
-     * chosen storage changes; new ones go to the storage chosen for them, or the current volume.
+     * The storage a download belongs to, connected or not. It keeps to the one it was [startedOn] even
+     * after the chosen storage changes; one that has not started goes to the storage chosen for it, or
+     * the setting's.
      */
-    fun directoryFor(context: Context, item: DownloadItem): File {
+    fun volumeIdFor(context: Context, item: DownloadItem, startedOn: String?): String {
+        startedOn?.let { return it }
+        val wanted = (item.chosenStorageId ?: DownloadsStorage.loadStorageVolumeId())
+            ?.takeUnless(::isDriveVolumeId) ?: INTERNAL_ID
         val fileName = item.fileName
-        val current = currentVolume(context, item.chosenStorageId)
-        val ordered = listOf(current) + volumes(context).filter { it.id != current.id }
-        return ordered.map { it.directory }.firstOrNull { directory ->
-            File(directory, "$fileName.part").exists() || File(directory, fileName).exists()
-        } ?: current.directory
+        // Downloads from before the storage was recorded are found by their file.
+        return volumes(context).sortedByDescending { it.id == wanted }.firstOrNull { volume ->
+            File(volume.directory, "$fileName.part").exists() || File(volume.directory, fileName).exists()
+        }?.id ?: wanted
+    }
+
+    /** The storage a download is written to, or null while it is not connected. */
+    fun volumeFor(context: Context, item: DownloadItem, startedOn: String?): AndroidStorageVolume? {
+        val id = volumeIdFor(context, item, startedOn)
+        return volumes(context).firstOrNull { it.id == id }
     }
 
     fun volumeIdOf(context: Context, file: File): String? {
