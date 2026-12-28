@@ -255,6 +255,9 @@ object FolderDetailRepository {
             loadTabPage(tabIndex, reset = true)
         }
 
+        // Tabs without their add-on are done already and load nothing that would update the All tab.
+        rebuildAllTab()
+
         // If no sources, mark as done
         if (sources.isEmpty()) {
             _uiState.update { it.copy(isLoading = false) }
