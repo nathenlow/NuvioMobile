@@ -7,12 +7,14 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.nuvio.app.core.ui.NuvioTheme
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -99,6 +101,15 @@ class BulkDownloadStorageTest {
 
         assertNull(item.chosenStorageId)
         assertEquals(cardId, DownloadsRepository.storageBoundFor(item))
+    }
+
+    @Test
+    fun nothingIsAddedOnceAnotherProfileIsActive() = runBlocking {
+        val session = open(listOf(episode))
+        val added = session.download(listOf(episode.videoId), profileId = ProfileRepository.activeProfileId + 1)
+
+        assertEquals(0, added)
+        assertNull(queued())
     }
 
     @Test

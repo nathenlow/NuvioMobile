@@ -98,9 +98,11 @@ internal actual object DownloadsDrive {
             val bookmark = url.bookmarkDataWithOptions(0u, null, null, null)
             if (accessed) url.stopAccessingSecurityScopedResource()
             if (bookmark == null) return@launch
-            // Picking the same folder again replaces what was kept for it.
-            val others = saved().filterNot { (_, data) -> resolve(data)?.path == url.path }
-            save(others + (NSUUID().UUIDString to bookmark.base64EncodedStringWithOptions(0u)))
+            // Picking the same folder again keeps its id, which the setting and waiting downloads go by.
+            val folders = saved()
+            val known = folders.firstOrNull { (_, data) -> resolve(data)?.path == url.path }?.first
+            val others = folders.filterNot { (uuid, _) -> uuid == known }
+            save(others + ((known ?: NSUUID().UUIDString) to bookmark.base64EncodedStringWithOptions(0u)))
             load(force = true)
         }
     }

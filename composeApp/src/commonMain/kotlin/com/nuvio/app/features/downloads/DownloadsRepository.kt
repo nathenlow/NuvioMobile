@@ -152,6 +152,8 @@ object DownloadsRepository {
                 mutateItem(item.id) { current ->
                     current.copy(localFileUri = moved.localFileUri, driveId = moved.driveId, moveToDriveId = null)
                 }
+                // Only now is it next to the copy on the drive that it was downloaded to replace.
+                removeReplacedCopies(moved)
             }
         }
     }
@@ -835,6 +837,7 @@ object DownloadsRepository {
             DownloadsPlatformDownloader.removePartialFile(item.fileName)
         }
         val removedIds = targets.mapTo(hashSetOf()) { it.id }
+        driveItems = driveItems.filterNot { it.id in removedIds }
         publish(_uiState.value.items.filterNot { it.id in removedIds })
         persist()
         pumpQueue()
@@ -1167,7 +1170,8 @@ object DownloadsRepository {
 
     /** Deletes the older finished copies of a title that [finished] was downloaded to replace. */
     private fun removeReplacedCopies(finished: DownloadItem) {
-        removeDownloads(replacedCopies(_uiState.value.items, finished))
+        // The list leaves out a drive's older copy as soon as the new one is there, so look at the drive's too.
+        removeDownloads(locked { replacedCopies((_uiState.value.items + driveItems).distinctBy { it.id }, finished) })
     }
 
     /**

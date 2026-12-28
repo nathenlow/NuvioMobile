@@ -55,6 +55,25 @@ class DownloadsDriveTest {
     }
 
     @Test
+    fun anOlderCopyOnTheSameDriveIsReplacedAndOnesElsewhereAreNot() {
+        val old = item("old", 1, "drive:x")
+        val elsewhere = item("elsewhere", 1, "drive:y")
+        val finished = item("new", 1, "drive:x").copy(createdAtEpochMs = 2L)
+        assertEquals(listOf("old"), replacedCopies(listOf(finished, old, elsewhere), finished).map { it.id })
+    }
+
+    @Test
+    fun downloadsWaitingToMoveToADriveTakeRoomThere() {
+        val done = item("done", 1).copy(totalBytes = 100L, downloadedBytes = 100L, moveToDriveId = "drive:x")
+        val half = item("half", 2, status = DownloadStatus.Downloading)
+            .copy(totalBytes = 100L, downloadedBytes = 50L, moveToDriveId = "drive:x")
+        val device = item("device", 3, status = DownloadStatus.Downloading).copy(totalBytes = 100L, downloadedBytes = 50L)
+        val items = listOf(done, half, device)
+        assertEquals(200L, pendingBytes(items, "drive:x") { "internal" })
+        assertEquals(100L, pendingBytes(items, "internal") { "internal" })
+    }
+
+    @Test
     fun theDriveRecordHoldsNoStreamAddressOrHeaders() {
         val record = encodeDriveRecord(item("a", 1, "drive:x"))
         assertFalse("secret" in record)

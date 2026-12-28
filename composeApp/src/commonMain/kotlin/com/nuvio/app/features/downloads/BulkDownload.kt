@@ -6,6 +6,7 @@ import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
 import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.StreamAutoPlayMode
 import com.nuvio.app.features.streams.StreamAutoPlaySelector
@@ -303,9 +304,10 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
     /** Adds the downloads of [videoIds] and says how many there were. It carries on when the page is left. */
     fun queue(videoIds: Collection<String>, targets: Map<String, String>) {
         if (!_queuing.compareAndSet(expect = false, update = true)) return
+        val profileId = ProfileRepository.activeProfileId
         queueScope.launch {
             val queued = try {
-                download(videoIds, targets)
+                download(videoIds, targets, profileId)
             } finally {
                 _queuing.value = false
             }
@@ -323,9 +325,14 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
 
     /**
      * Queues a download for each of [videoIds] that has a stream picked. Returns how many were queued.
-     * Debrid links are resolved first, as the stream screen does for a single download.
+     * Debrid links are resolved first, as the stream screen does for a single download. It stops when
+     * [profileId] is no longer the active profile, as the rest would join the other profile's downloads.
      */
-    suspend fun download(videoIds: Collection<String>, targets: Map<String, String> = emptyMap()): Int {
+    suspend fun download(
+        videoIds: Collection<String>,
+        targets: Map<String, String> = emptyMap(),
+        profileId: Int = ProfileRepository.activeProfileId,
+    ): Int {
         val title = knownTitle()
         var queued = 0
         // Queue in episode order (specials last) so downloads start from the first episode.
@@ -338,6 +345,7 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
                 ),
             )
         for (state in ordered) {
+            if (ProfileRepository.activeProfileId != profileId) break
             var stream = state.selected ?: continue
             // An automatic pick is checked against the profile as it is now, as it may have been edited.
             if (!state.manual && stream.isExcludedByActiveProfile(title)) {
@@ -354,6 +362,7 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
                 if (state.manual || tried.size > MAX_NOT_CACHED_RETRIES) break
                 stream = autoSelect(state.groups, skip = tried, title = title) ?: break
             }
+            if (ProfileRepository.activeProfileId != profileId) break
             val playable = (outcome as? StreamResolution.Playable)?.stream
             if (playable == null) {
                 // Any other failure has been shown already, with its own reason.
