@@ -54,13 +54,6 @@ private fun PlayerScreenRuntime.cancelPendingSourceSwitch() {
     credentialRefreshJob?.cancel()
 }
 
-/** Continues from here with another source or engine; one that never loaded passes on its own resume point. */
-internal fun PlayerScreenRuntime.keepPositionForNextSource() {
-    if (!initialLoadCompleted || (playbackSnapshot.durationMs <= 0L && playbackSnapshot.positionMs <= 0L)) return
-    activeInitialPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
-    activeInitialProgressFraction = null
-}
-
 internal fun PlayerScreenRuntime.resolveDebridForPlayer(
     stream: StreamItem,
     season: Int?,
@@ -300,7 +293,7 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
         return
     }
     cancelPendingSourceSwitch()
-    keepPositionForNextSource()
+    val reachedPositionMs = reachedPositionMs()
     flushWatchProgress()
     stopActiveP2pStream()
     // A newer engine session has already replaced it; otherwise the source it played is left.
@@ -333,6 +326,7 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
+    continueFrom(reachedPositionMs)
     showSourcesPanel = false
     controlsVisible = true
     PlayerStreamsRepository.pauseSearchForPlayback()
@@ -426,7 +420,7 @@ internal fun PlayerScreenRuntime.switchToSource(
         activeSourceIdentityKey = sourceIdentityKey ?: activeSourceIdentityKey
         return
     }
-    keepPositionForNextSource()
+    val reachedPositionMs = reachedPositionMs()
     flushWatchProgress()
     stopActiveP2pStream()
     // A newer engine session has already replaced it; otherwise the source it played is left.
@@ -455,6 +449,7 @@ internal fun PlayerScreenRuntime.switchToSource(
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints, url)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
+    continueFrom(reachedPositionMs)
     showSourcesPanel = false
     controlsVisible = true
     PlayerStreamsRepository.pauseSearchForPlayback()

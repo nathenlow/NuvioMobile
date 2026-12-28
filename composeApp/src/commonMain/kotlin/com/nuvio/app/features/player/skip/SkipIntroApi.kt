@@ -2,19 +2,9 @@ package com.nuvio.app.features.player.skip
 
 import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.addons.httpPostJsonWithHeaders
+import com.nuvio.app.features.addons.httpRequestRaw
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
-
-/** Counts lookups that failed, so an answer they left incomplete is not kept. */
-internal object SkipLookupFailures {
-    var count = 0
-        private set
-
-    /** Not found is an answer, not a failure. */
-    fun record(error: Exception) {
-        if (error.message?.contains("404") != true) count++
-    }
-}
 
 internal object SkipIntroApi {
 
@@ -33,8 +23,7 @@ internal object SkipIntroApi {
             json.decodeFromString<IntroDbSegmentsResponse>(text)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: Exception) {
-            SkipLookupFailures.record(error)
+        } catch (_: Exception) {
             null
         }
     }
@@ -50,8 +39,7 @@ internal object SkipIntroApi {
         return try {
             val text = httpGetText(url)
             json.decodeFromString<IntroDbSegmentsResponse>(text)
-        } catch (error: Exception) {
-            SkipLookupFailures.record(error)
+        } catch (_: Exception) {
             null
         }
     }
@@ -114,6 +102,7 @@ internal object SkipIntroApi {
 
     // --- AniSkip ---
 
+    /** Null when the request failed. AniSkip answers 404 when it has no times for the episode. */
     suspend fun getAniSkipTimes(
         malId: String,
         episode: Int,
@@ -121,10 +110,18 @@ internal object SkipIntroApi {
         val types = "types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed"
         val url = "${ANISKIP_BASE}skip-times/$malId/$episode?$types&episodeLength=0"
         return try {
-            val text = httpGetText(url)
-            json.decodeFromString<AniSkipResponse>(text)
-        } catch (error: Exception) {
-            SkipLookupFailures.record(error)
+            val response = httpRequestRaw(
+                method = "GET",
+                url = url,
+                headers = mapOf("Accept" to "application/json"),
+                body = "",
+            )
+            when (response.status) {
+                404 -> AniSkipResponse(found = false)
+                in 200..299 -> json.decodeFromString<AniSkipResponse>(response.body)
+                else -> null
+            }
+        } catch (_: Exception) {
             null
         }
     }
@@ -145,8 +142,7 @@ internal object SkipIntroApi {
         return try {
             val text = httpPostJsonWithHeaders(ANIMESKIP_BASE + "graphql", body, headers)
             json.decodeFromString<AnimeSkipGraphqlResponse>(text)
-        } catch (error: Exception) {
-            SkipLookupFailures.record(error)
+        } catch (_: Exception) {
             null
         }
     }
