@@ -88,10 +88,16 @@ import nuvio.composeapp.generated.resources.downloads_cancel_all
 import nuvio.composeapp.generated.resources.downloads_cancel_all_message
 import nuvio.composeapp.generated.resources.downloads_cancel_all_title
 import nuvio.composeapp.generated.resources.downloads_cancel_none
+import nuvio.composeapp.generated.resources.downloads_cancel_waiting_message
+import nuvio.composeapp.generated.resources.downloads_cancel_waiting_title
 import nuvio.composeapp.generated.resources.downloads_cancelled_count
+import nuvio.composeapp.generated.resources.downloads_change_storage
+import nuvio.composeapp.generated.resources.downloads_change_storage_description
 import nuvio.composeapp.generated.resources.downloads_drag_to_reorder
 import nuvio.composeapp.generated.resources.downloads_move_series_to_top
 import nuvio.composeapp.generated.resources.downloads_pause_all
+import nuvio.composeapp.generated.resources.downloads_storage_gone
+import nuvio.composeapp.generated.resources.downloads_storage_gone_message
 import nuvio.composeapp.generated.resources.downloads_swipe_to_top
 import nuvio.composeapp.generated.resources.downloads_resume_all
 import nuvio.composeapp.generated.resources.downloads_section_active
@@ -142,6 +148,9 @@ fun DownloadsScreen(
     val driveState by DownloadsDrive.state.collectAsStateWithLifecycle()
     val pickDriveFolder = rememberDriveFolderPicker()
     var confirmCancelAll by rememberSaveable { mutableStateOf(false) }
+    /** The downloads to pick another storage for, and those to cancel, as their own is gone. */
+    var changeStorageFor by remember { mutableStateOf<Set<String>?>(null) }
+    var cancelWaiting by remember { mutableStateOf<Set<String>?>(null) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val reorderHaptics = LocalHapticFeedback.current
@@ -171,6 +180,14 @@ fun DownloadsScreen(
         }
     }
     val onOpenActions: (DownloadItem) -> Unit = { actionsItemId = it.id }
+    // Read again when a card or drive comes or goes.
+    val storageGoneFor = remember(uiState.items, driveState) {
+        uiState.items.filter(DownloadsRepository::needsMissingStorage).mapTo(linkedSetOf()) { it.id }
+    }
+    // Resuming could only stop again at once, so the way out is offered instead.
+    val onToggle: (DownloadItem) -> Unit = { item ->
+        if (item.id in storageGoneFor) changeStorageFor = setOf(item.id) else item.toggleTransfer()
+    }
 
     PlatformBackHandler(enabled = selectedShowId != null && onBackFromShow == null) {
         selectedShowId = null
@@ -215,6 +232,16 @@ fun DownloadsScreen(
             item(key = "storage_move") { StorageMoveNotice(storageMove) }
         }
 
+        if (storageGoneFor.isNotEmpty()) {
+            item(key = "storage_gone") {
+                StorageGoneNotice(
+                    count = storageGoneFor.size,
+                    onChangeStorage = { changeStorageFor = storageGoneFor },
+                    onCancel = { cancelWaiting = storageGoneFor },
+                )
+            }
+        }
+
         val showId = selectedShowId
         if (showId == null) {
             driveState.unapprovedLabel?.let { label ->
@@ -232,6 +259,7 @@ fun DownloadsScreen(
                     onNavigateToShow?.invoke(item.parentMetaId, item.title) ?: run { selectedShowId = item.parentMetaId }
                 },
                 onOpenActions = onOpenActions,
+                onToggle = onToggle,
                 onHoldShow = { item -> if (driveState.drives.isNotEmpty()) moveShowId = item.parentMetaId },
             )
         } else {
@@ -243,6 +271,7 @@ fun DownloadsScreen(
                 watchStatusOf = watchStatusOf,
                 onPlay = onOpenDownload,
                 onOpenActions = onOpenActions,
+                onToggle = onToggle,
             )
         }
     }
@@ -258,6 +287,7 @@ fun DownloadsScreen(
         onDismiss = { actionsItemId = null },
         onPlay = { actionsItem?.let(onOpenDownload) },
         onToggleTransfer = { actionsItem?.toggleTransfer() },
+        onChangeStorage = actionsItem?.takeIf { it.id in storageGoneFor }?.let { { changeStorageFor = setOf(it.id) } },
         onOpenDetails = { actionsItem?.let(onOpenDetails) },
         onDelete = { deleteItemId = actionsItem?.id },
         onMoveToTop = unfinishedItem?.let { { DownloadsRepository.moveToTop(it.id) } },
@@ -296,6 +326,33 @@ fun DownloadsScreen(
     val switchItem = switchItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }
     if (switchItem != null) {
         SwitchFailedDownloadStream(item = switchItem, onDismiss = { switchItemId = null })
+    }
+
+    changeStorageFor?.let { ids ->
+        ChooseDownloadStorageSheet(
+            selectedId = null,
+            title = stringResource(Res.string.downloads_change_storage),
+            description = stringResource(Res.string.downloads_change_storage_description),
+            onSelect = { volumeId -> DownloadsRepository.changeStorageOfWaiting(ids, volumeId) },
+            onDismiss = { changeStorageFor = null },
+        )
+    }
+
+    cancelWaiting?.let { ids ->
+        NuvioStatusModal(
+            title = stringResource(Res.string.downloads_cancel_waiting_title),
+            message = stringResource(Res.string.downloads_cancel_waiting_message, ids.size),
+            isVisible = true,
+            destructive = true,
+            confirmText = stringResource(Res.string.action_yes),
+            dismissText = stringResource(Res.string.action_no),
+            onConfirm = {
+                cancelWaiting = null
+                // One that found its storage again meanwhile is left alone.
+                DownloadsRepository.deleteDownloads(ids intersect storageGoneFor)
+            },
+            onDismiss = { cancelWaiting = null },
+        )
     }
 
     if (confirmCancelAll) {
@@ -358,6 +415,7 @@ private fun LazyListScope.downloadsRootContent(
     onPlay: (DownloadItem) -> Unit,
     onOpenShow: (DownloadItem) -> Unit,
     onOpenActions: (DownloadItem) -> Unit,
+    onToggle: (DownloadItem) -> Unit,
     onHoldShow: (DownloadItem) -> Unit,
 ) {
     if (items.isEmpty()) {
@@ -419,7 +477,7 @@ private fun LazyListScope.downloadsRootContent(
                             item = item,
                             speedBytesPerSecond = speeds[item.id],
                             inShowPage = false,
-                            onToggle = item::toggleTransfer,
+                            onToggle = { onToggle(item) },
                             onOpenActions = { onOpenActions(item) },
                             queued = item.id in queuedIds,
                             dragHandle = {
@@ -477,6 +535,7 @@ private fun LazyListScope.downloadsShowContent(
     watchStatusOf: (DownloadItem) -> DownloadWatchStatus,
     onPlay: (DownloadItem) -> Unit,
     onOpenActions: (DownloadItem) -> Unit,
+    onToggle: (DownloadItem) -> Unit,
 ) {
     if (episodes.isEmpty()) {
         item(key = "empty") {
@@ -527,7 +586,7 @@ private fun LazyListScope.downloadsShowContent(
                         item = item,
                         speedBytesPerSecond = speeds[item.id],
                         inShowPage = true,
-                        onToggle = item::toggleTransfer,
+                        onToggle = { onToggle(item) },
                         onOpenActions = { onOpenActions(item) },
                     )
                 }
@@ -810,5 +869,25 @@ private fun DriveFoundNotice(label: String, onChoose: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Downloads stopped as their card or drive is gone: wait for it, or take one of the ways out. */
+@Composable
+private fun StorageGoneNotice(count: Int, onChangeStorage: () -> Unit, onCancel: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SectionHeader(title = stringResource(Res.string.downloads_storage_gone))
+        Text(
+            text = stringResource(Res.string.downloads_storage_gone_message, count),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.padding(top = NuvioTokens.Space.s4),
+            horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s16),
+        ) {
+            NuvioActionLabel(text = stringResource(Res.string.downloads_change_storage), onClick = onChangeStorage)
+            NuvioActionLabel(text = stringResource(Res.string.action_cancel), onClick = onCancel)
+        }
     }
 }

@@ -669,7 +669,15 @@
     <string name="downloads_speed">%1$s/s</string>
     <string name="downloads_status_downloading">Downloading • %1$s</string>
     <string name="downloads_status_failed">Failed</string>
-    <string name="downloads_waiting_for_drive">Waiting for drive • %1$s</string>
+    <string name="downloads_waiting_for_drive">Waiting for storage • %1$s</string>
+    <string name="downloads_storage_gone">Storage not connected</string>
+    <string name="downloads_storage_gone_message">Waiting downloads: %1$d. They continue when it is back. Downloads to other storage carry on.</string>
+    <string name="downloads_storage_gone_notification">Some wait for storage that is not connected. Open to change it or cancel.</string>
+    <string name="downloads_change_storage">Change storage</string>
+    <string name="downloads_change_storage_description">What was waiting starts from the beginning on the storage you pick.</string>
+    <string name="downloads_cancel_download">Cancel download</string>
+    <string name="downloads_cancel_waiting_title">Cancel waiting downloads?</string>
+    <string name="downloads_cancel_waiting_message">Videos: %1$d. Downloads to other storage are kept.</string>
     <string name="downloads_on_drive">On USB drive</string>
     <string name="downloads_drive_found">%1$s connected</string>
     <string name="downloads_drive_found_message">Choose or create a Nuvio folder on it to see and save downloads there.</string>

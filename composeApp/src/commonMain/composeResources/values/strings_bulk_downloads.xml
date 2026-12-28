@@ -28,6 +28,8 @@
     <string name="bulk_download_switch_title">Choose a stream</string>
     <string name="bulk_download_switch_empty">No downloadable streams for this episode</string>
     <string name="bulk_download_queued">%1$d downloads started</string>
+    <string name="bulk_download_storage_title">Save these downloads to</string>
+    <string name="bulk_download_storage_description">Only for the downloads you start from this page. Download storage in Advanced settings stays as it is.</string>
     <string name="bulk_download_empty">No episodes to download</string>
     <string name="downloads_cancel_all">Cancel all</string>
     <string name="downloads_cancel_all_title">Cancel all downloads?</string>

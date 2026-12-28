@@ -152,6 +152,14 @@ class BulkDownloadSession(val request: BulkDownloadRequest) {
         }
     }
 
+    private val _chosenStorageId = MutableStateFlow<String?>(null)
+    /** The storage picked on this page, for its downloads only; null follows the setting. */
+    val chosenStorageId: StateFlow<String?> = _chosenStorageId.asStateFlow()
+
+    fun chooseStorage(volumeId: String) {
+        _chosenStorageId.value = volumeId
+    }
+
     /** Starts fetching every episode that still has to be fetched. Safe to call more than once. */
     fun start() {
         _episodes.value

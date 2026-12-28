@@ -41,12 +41,10 @@ internal data class DownloadRoom(val volume: DownloadStorageVolume?, val free: L
 
 /** The room on a storage, less what is already waiting to be written to it. */
 internal fun downloadRoom(volumeId: String): DownloadRoom {
-    val volume = DownloadsRepository.storageVolumes().firstOrNull { it.id == volumeId }
-        ?: return DownloadRoom(null, 0L)
+    val volumes = DownloadsRepository.storageVolumes()
+    val volume = volumes.firstOrNull { it.id == volumeId } ?: return DownloadRoom(null, 0L)
     val unfinished = DownloadsRepository.uiState.value.items.filter {
-        it.status != DownloadStatus.Completed && DownloadsRepository.storageVolumeIdOf(it).let { id ->
-            (id ?: it.driveId ?: "internal") == volumeId
-        }
+        it.status != DownloadStatus.Completed && DownloadsRepository.storageBoundFor(it) == volumeId
     }
     val pending = estimateDownloadSizes(unfinished.map { it.totalBytes })
         .zip(unfinished)
@@ -54,9 +52,9 @@ internal fun downloadRoom(volumeId: String): DownloadRoom {
     return DownloadRoom(volume, (volume.freeBytes - pending - DOWNLOAD_SPACE_MARGIN_BYTES).coerceAtLeast(0L))
 }
 
-/** True when [requests] will not all fit where new downloads go. An unplugged drive cannot be checked. */
-internal fun needsSpacePrompt(requests: List<SpaceRequest>): Boolean {
-    val room = downloadRoom(DownloadsRepository.selectedStorageVolumeId())
+/** True when [requests] will not all fit on [storageId]. An unplugged drive cannot be checked. */
+internal fun needsSpacePrompt(requests: List<SpaceRequest>, storageId: String): Boolean {
+    val room = downloadRoom(storageId)
     if (room.volume == null) return false
     // A drive that does not report its size is not second-guessed.
     if (room.volume.totalBytes <= 0L) return false
@@ -71,6 +69,8 @@ internal fun needsSpacePrompt(requests: List<SpaceRequest>): Boolean {
 @Composable
 internal fun NotEnoughSpaceSheet(
     requests: List<SpaceRequest>,
+    /** Where the videos were going to be saved. */
+    selectedId: String,
     onQueue: (Map<String, String>) -> Unit,
     onDismiss: () -> Unit,
     /** Picks smaller files where there are any; null where there is nothing to pick from. */
@@ -84,7 +84,6 @@ internal fun NotEnoughSpaceSheet(
     }.collectAsStateWithLifecycle()
     val pickDriveFolder = rememberDriveFolderPicker()
 
-    val selectedId = DownloadsRepository.selectedStorageVolumeId()
     val room = remember(downloads.items, driveState, selectedId) { downloadRoom(selectedId) }
     val sizes = estimateDownloadSizes(requests.map { it.bytes })
     val total = sizes.sum()

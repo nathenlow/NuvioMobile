@@ -11,14 +11,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +89,16 @@ fun BulkDownloadScreen(
     var confirmCancelSeries by remember { mutableStateOf(false) }
     /** The videos waiting for the user to decide what to do about space. */
     var spaceFor by remember { mutableStateOf<Set<String>?>(null) }
+    var showStorage by remember { mutableStateOf(false) }
+    val chosenStorageId by session.chosenStorageId.collectAsStateWithLifecycle()
+    val driveState by DownloadsDrive.state.collectAsStateWithLifecycle()
+    // Read again each time the sheet closes, as an SD card may have been connected or removed.
+    var volumes by remember(driveState, showStorage, downloads.items.size) {
+        mutableStateOf(DownloadsRepository.storageVolumes())
+    }
+    val settingId = remember(volumes) { DownloadsRepository.selectedStorageVolumeId() }
+    val storageId = effectiveStorageId(chosenStorageId, volumes, settingId)
+    val storage = volumes.firstOrNull { it.id == storageId }
     val noSmallerMessage = stringResource(Res.string.downloads_space_no_smaller)
     val title by session.title.collectAsStateWithLifecycle()
     val usesOriginalAudio = remember {
@@ -119,11 +132,17 @@ fun BulkDownloadScreen(
 
     fun queue(videoIds: Collection<String>, targets: Map<String, String>? = null) {
         if (queuing || videoIds.isEmpty()) return
-        if (targets == null && needsSpacePrompt(spaceRequests(videoIds))) {
+        // A card can be pulled without any of the above changing, so look again.
+        volumes = DownloadsRepository.storageVolumes()
+        val setting = DownloadsRepository.selectedStorageVolumeId()
+        val target = effectiveStorageId(chosenStorageId, volumes, setting)
+        if (targets == null && needsSpacePrompt(spaceRequests(videoIds), target)) {
             spaceFor = videoIds.toSet()
             return
         }
-        session.queue(videoIds, targets.orEmpty())
+        // Without a choice on this page the downloads follow the setting.
+        val all = targets ?: videoIds.associateWith { target }
+        session.queue(videoIds, if (chosenStorageId == null) all.filterValues { it != setting } else all)
     }
 
     NuvioScreen {
@@ -158,16 +177,31 @@ fun BulkDownloadScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = request.scopeLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(Res.string.bulk_download_summary, ready, episodes.size),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = request.scopeLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(Res.string.bulk_download_summary, ready, episodes.size),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (volumes.size > 1 || storage == null || DownloadsDrive.supported) {
+                        StoragePill(
+                            storage = storage,
+                            onClick = { showStorage = true },
+                            modifier = Modifier.weight(1f, fill = false).padding(start = 12.dp),
+                        )
+                    }
+                }
                 val known = title
                 if (usesOriginalAudio && known != null) {
                     Text(
@@ -276,6 +310,7 @@ fun BulkDownloadScreen(
     spaceFor?.let { videoIds ->
         NotEnoughSpaceSheet(
             requests = spaceRequests(videoIds),
+            selectedId = storageId,
             onQueue = { targets ->
                 spaceFor = null
                 queue(targets.keys, targets)
@@ -284,6 +319,14 @@ fun BulkDownloadScreen(
             onChooseSmaller = {
                 if (session.chooseSmaller(videoIds) == 0) NuvioToastController.show(noSmallerMessage)
             },
+        )
+    }
+
+    if (showStorage) {
+        ChooseDownloadStorageSheet(
+            selectedId = storageId,
+            onSelect = session::chooseStorage,
+            onDismiss = { showStorage = false },
         )
     }
 
@@ -334,6 +377,37 @@ fun BulkDownloadScreen(
             onSelect = { stream -> session.select(switchEpisode.ref.videoId, stream) },
             onCancelSearch = { session.cancelSearch(switchEpisode.ref.videoId) },
         )
+    }
+}
+
+/** Names where the downloads will be saved; null is a chosen drive that is not connected. */
+@Composable
+private fun StoragePill(storage: DownloadStorageVolume?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = storage?.let(::downloadStorageIcon) ?: Icons.Rounded.Usb,
+                contentDescription = stringResource(Res.string.bulk_download_storage_title),
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = storage?.let { downloadStorageName(it) } ?: stringResource(Res.string.downloads_storage_drive_missing),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 160.dp),
+            )
+        }
     }
 }
 

@@ -99,7 +99,10 @@ internal fun ActiveDownloadRow(
             } else if (queued && item.status == DownloadStatus.Downloading) {
                 StatusText(text = stringResource(Res.string.downloads_status_queued))
             } else {
-                StatusText(text = activeStatusText(item, speedBytesPerSecond))
+                StatusText(
+                    text = activeStatusText(item, speedBytesPerSecond),
+                    maxLines = if (item.waitingForDrive) 2 else 1,
+                )
                 if (item.torrentSource != null && item.status == DownloadStatus.Downloading) {
                     StatusText(
                         text = if (item.id in queuedTorrents) {

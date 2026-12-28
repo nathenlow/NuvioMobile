@@ -33,6 +33,8 @@ class DownloadsNotificationActionReceiver : BroadcastReceiver() {
                 val managed = scheduler.store.transfers.value.values
                     .filter { it.item.status == DownloadStatus.Paused || it.item.status == DownloadStatus.Failed }
                     .filter { it.item.id in listed || it.pausedWithAll }
+                    // These start by themselves when their card or drive is back.
+                    .filterNot { it.item.waitingForDrive && !scheduler.isStorageConnected(it.item) }
                 managed.forEach {
                     scheduler.enqueue(it.item)
                     DownloadsRepository.reattachBackgroundDownload(it.item.id)
@@ -40,6 +42,7 @@ class DownloadsNotificationActionReceiver : BroadcastReceiver() {
                 val managedIds = managed.map { it.item.id }.toSet()
                 DownloadsRepository.uiState.value.items
                     .filter { (it.status == DownloadStatus.Paused || it.status == DownloadStatus.Failed) && it.id !in managedIds }
+                    .filterNot(DownloadsRepository::needsMissingStorage)
                     .forEach { DownloadsRepository.resumeDownload(it.id) }
             }
             actionCancelAll -> {

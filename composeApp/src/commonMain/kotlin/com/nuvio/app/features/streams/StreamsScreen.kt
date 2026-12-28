@@ -328,6 +328,7 @@ fun StreamsScreen(
         spacePrompt?.let { (request, enqueue) ->
             NotEnoughSpaceSheet(
                 requests = listOf(request),
+                selectedId = DownloadsRepository.selectedStorageVolumeId(),
                 onQueue = { targets ->
                     spacePrompt = null
                     targets[request.key]?.let(enqueue)
@@ -377,7 +378,7 @@ fun StreamsScreen(
             onDownload = { stream ->
                 fun enqueueDownload(downloadStream: StreamItem, targetVolumeId: String? = null) {
                     val request = SpaceRequest(videoId, title, downloadStream.behaviorHints.videoSize)
-                    if (targetVolumeId == null && needsSpacePrompt(listOf(request))) {
+                    if (targetVolumeId == null && needsSpacePrompt(listOf(request), DownloadsRepository.selectedStorageVolumeId())) {
                         spacePrompt = request to { chosen -> enqueueDownload(downloadStream, chosen) }
                         return
                     }
@@ -395,7 +396,8 @@ fun StreamsScreen(
                         episodeTitle = episodeTitle,
                         episodeThumbnail = episodeThumbnail,
                         stream = downloadStream,
-                        targetVolumeId = targetVolumeId,
+                        // Going on with the setting's storage is not a choice of its own.
+                        targetVolumeId = targetVolumeId?.takeIf { it != DownloadsRepository.selectedStorageVolumeId() },
                     )
                     NuvioToastController.show(result.toastMessage())
                 }

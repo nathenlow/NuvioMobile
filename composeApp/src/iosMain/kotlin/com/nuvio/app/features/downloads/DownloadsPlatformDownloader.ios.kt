@@ -217,6 +217,11 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun storageVolumeIdOf(item: DownloadItem): String? = item.driveId ?: "internal"
 
+    // A download is always written to the device first, and moved to its drive when that is there.
+    actual fun boundStorageIdOf(item: DownloadItem): String = item.driveId ?: "internal"
+
+    actual fun isStorageConnected(item: DownloadItem): Boolean = true
+
     actual fun isOnDisconnectedStorage(localFileUri: String?): Boolean {
         val path = localFileUri?.toLocalPath() ?: return false
         return isDrivePath(path) && DownloadsDrive.rootOf(path) == null
