@@ -11,10 +11,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -169,16 +170,23 @@ fun BulkDownloadScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = request.scopeLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(Res.string.bulk_download_summary, ready, episodes.size),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = request.scopeLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(Res.string.bulk_download_summary, ready, episodes.size),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (volumes.size > 1 || storage == null || DownloadsDrive.supported) {
+                        StoragePill(storage = storage, onClick = { showStorage = true })
+                    }
+                }
                 val known = title
                 if (usesOriginalAudio && known != null) {
                     Text(
@@ -202,9 +210,6 @@ fun BulkDownloadScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(stringResource(Res.string.bulk_download_retry_search, retryable))
                     }
-                }
-                if (volumes.size > 1 || storage == null || DownloadsDrive.supported) {
-                    StorageButton(storage = storage, onClick = { showStorage = true })
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -360,26 +365,34 @@ fun BulkDownloadScreen(
     }
 }
 
-/** Shows where the downloads will be saved; null is a chosen drive that is not connected. */
+/** Names where the downloads will be saved; null is a chosen drive that is not connected. */
 @Composable
-private fun StorageButton(storage: DownloadStorageVolume?, onClick: () -> Unit) {
-    val name = storage?.let { downloadStorageName(it) } ?: stringResource(Res.string.downloads_storage_drive_missing)
-    val free = storage?.takeIf { it.sizeKnown }
-        ?.let { stringResource(Res.string.downloads_storage_free, formatStorageBytes(it.freeBytes)) }
-    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Icon(
-            imageVector = storage?.let(::downloadStorageIcon) ?: Icons.Rounded.Usb,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = stringResource(Res.string.bulk_download_save_to, listOfNotNull(name, free).joinToString(" • ")),
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+private fun StoragePill(storage: DownloadStorageVolume?, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = storage?.let(::downloadStorageIcon) ?: Icons.Rounded.Usb,
+                contentDescription = stringResource(Res.string.bulk_download_storage_title),
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = storage?.let { downloadStorageName(it) } ?: stringResource(Res.string.downloads_storage_drive_missing),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 160.dp),
+            )
+        }
     }
 }
 

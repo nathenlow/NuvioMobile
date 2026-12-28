@@ -58,18 +58,18 @@ class BulkDownloadStorageTest {
     fun opensOnTheStorageFromTheSetting() {
         DownloadsRepository.selectStorageVolume(cardId)
         val session = open()
-        compose.onNodeWithText("Save to: External storage", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("External storage").assertIsDisplayed()
         assertNull(session.chosenStorageId.value)
     }
 
     @Test
     fun aChoiceStaysOnThePageAndLeavesTheSettingAlone() {
         val session = open()
-        compose.onNodeWithText("Save to: App storage", substring = true).performClick()
+        compose.onNodeWithText("App storage").performClick()
         compose.onNodeWithText("External storage").performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("Save to: External storage", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("External storage").assertIsDisplayed()
         assertEquals(cardId, session.chosenStorageId.value)
         assertEquals(AndroidDownloadStorage.INTERNAL_ID, DownloadsRepository.selectedStorageVolumeId())
     }
