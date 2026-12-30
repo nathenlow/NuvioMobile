@@ -34,6 +34,9 @@ class DeleteDownloadsTest {
 
     @After
     fun reset() {
+        // One test leaves a video waiting for a drive.
+        (DownloadsRepository.javaClass.getDeclaredField("pendingDeletes").apply { isAccessible = true }
+            .get(DownloadsRepository) as MutableMap<*, *>).clear()
         DownloadsStorage.savePayload(1, null)
         DownloadsStorage.savePendingDeletes(null)
         DownloadsRepository.onProfileChanged()
