@@ -35,6 +35,10 @@ internal expect object PlayerSettingsStorage {
     fun saveTouchGesturesEnabled(enabled: Boolean)
     fun loadShortcuts(): String?
     fun saveShortcuts(shortcuts: String?)
+    fun loadShortcutProfiles(): String?
+    fun saveShortcutProfiles(profiles: String?)
+    fun loadShortcutDevices(): String?
+    fun saveShortcutDevices(devices: String?)
     fun loadRememberBrightness(): Boolean?
     fun saveRememberBrightness(enabled: Boolean)
     fun loadExternalPlayerEnabled(): Boolean?

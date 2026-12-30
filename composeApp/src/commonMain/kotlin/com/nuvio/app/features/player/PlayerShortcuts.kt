@@ -35,18 +35,23 @@ enum class PlayerShortcutAction(
     Episodes("episodes", Res.string.player_shortcut_episodes, listOf("e")),
     ResizeMode("resize_mode", Res.string.player_shortcut_resize_mode, listOf("r")),
     LockControls("lock_controls", Res.string.player_shortcut_lock_controls, listOf("l")),
+    SwitchProfile("switch_profile", Res.string.player_shortcut_switch_profile, listOf("p")),
     Close("close", Res.string.player_shortcut_close, listOf("escape")),
 }
 
-/** The keys of every action: the defaults, apart from the actions the user changed. */
+/** The keys of every action: those in [changed], and for the others the ones of [base] or the defaults. */
 data class PlayerShortcuts(
-    private val changed: Map<PlayerShortcutAction, List<String>> = emptyMap(),
+    val changed: Map<PlayerShortcutAction, List<String>> = emptyMap(),
+    private val base: PlayerShortcuts? = null,
 ) {
-    val isDefault: Boolean get() = changed.isEmpty()
+    /** Without the changes, before other actions took any of the keys. */
+    fun inheritedKeysFor(action: PlayerShortcutAction): List<String> = base?.keysFor(action) ?: action.defaultKeys
 
-    /** A key given to another action no longer counts as a default. */
+    /** A key given to another action no longer counts as an inherited one. */
     fun keysFor(action: PlayerShortcutAction): List<String> = changed[action]
-        ?: action.defaultKeys.filterNot { key -> changed.any { (other, keys) -> other.competesWith(action) && key in keys } }
+        ?: inheritedKeysFor(action).filterNot { key ->
+            changed.any { (other, keys) -> other.competesWith(action) && key in keys }
+        }
 
     fun tapActionFor(key: String): PlayerShortcutAction? =
         PlayerShortcutAction.entries.firstOrNull { !it.whileHeld && key in keysFor(it) }
@@ -64,48 +69,44 @@ data class PlayerShortcuts(
     fun withoutKey(action: PlayerShortcutAction, key: String): PlayerShortcuts =
         withKeys(action, keysFor(action) - key)
 
-    /** Also takes the default keys back from the actions that use them now. */
-    fun withDefaults(action: PlayerShortcutAction): PlayerShortcuts = withKeys(action, action.defaultKeys)
+    /** Also takes the inherited keys back from the actions that use them now. */
+    fun withInherited(action: PlayerShortcutAction): PlayerShortcuts = withKeys(action, inheritedKeysFor(action))
 
-    private fun withKeys(action: PlayerShortcutAction, keys: List<String>): PlayerShortcuts = PlayerShortcuts(
-        PlayerShortcutAction.entries
-            .associateWith { other ->
-                when {
-                    other == action -> keys
-                    other.competesWith(action) -> keysFor(other) - keys.toSet()
-                    else -> keysFor(other)
-                }
-            }
-            .filter { (other, otherKeys) -> otherKeys != other.defaultKeys },
+    private fun withKeys(action: PlayerShortcutAction, keys: List<String>): PlayerShortcuts = copy(
+        changed = (changed.mapValues { (other, otherKeys) ->
+            if (other.competesWith(action)) otherKeys - keys.toSet() else otherKeys
+        } + (action to keys)).filter { (other, otherKeys) -> otherKeys != inheritedKeysFor(other) },
     )
 
     /** Null when nothing was changed. */
-    fun encode(): String? =
-        if (changed.isEmpty()) null else Json.encodeToString(changed.entries.associate { (action, keys) -> action.id to keys })
+    fun encode(): String? = if (changed.isEmpty()) null else Json.encodeToString(encodeShortcutKeys(changed))
 
     companion object {
         fun decode(value: String?): PlayerShortcuts {
             if (value.isNullOrBlank()) return PlayerShortcuts()
             val saved = runCatching { Json.decodeFromString<Map<String, List<String>>>(value) }.getOrNull()
-                ?: return PlayerShortcuts()
-            return PlayerShortcuts(
-                PlayerShortcutAction.entries.mapNotNull { action ->
-                    saved[action.id]?.let { keys -> action to keys.filter(PlayerShortcutKeys::isKnownId).distinct() }
-                }.toMap(),
-            )
+            return PlayerShortcuts(decodeShortcutKeys(saved.orEmpty()))
         }
     }
 }
 
+internal fun encodeShortcutKeys(keys: Map<PlayerShortcutAction, List<String>>): Map<String, List<String>> =
+    keys.entries.associate { (action, actionKeys) -> action.id to actionKeys }
+
+internal fun decodeShortcutKeys(saved: Map<String, List<String>>): Map<PlayerShortcutAction, List<String>> =
+    PlayerShortcutAction.entries.mapNotNull { action ->
+        saved[action.id]?.let { keys -> action to keys.filter(PlayerShortcutKeys::isKnownId).distinct() }
+    }.toMap()
+
 private fun PlayerShortcutAction.competesWith(other: PlayerShortcutAction): Boolean =
     this != other && whileHeld == other.whileHeld
 
-/** Turns key presses into actions, and tells a tap from a hold when a key does both. */
+/** Turns key presses into actions, and tells a tap from a hold when a key does both. Each device has its own shortcuts. */
 internal class PlayerShortcutKeyHandler(
     private val scope: CoroutineScope,
-    private val shortcuts: () -> PlayerShortcuts,
+    private val shortcuts: (deviceId: String?) -> PlayerShortcuts,
     private val isEnabled: (PlayerShortcutAction) -> Boolean,
-    private val perform: (PlayerShortcutAction) -> Unit,
+    private val perform: (action: PlayerShortcutAction, deviceId: String?) -> Unit,
     private val startHold: (PlayerShortcutAction) -> Unit,
     private val endHold: (PlayerShortcutAction) -> Unit,
 ) {
@@ -114,21 +115,22 @@ internal class PlayerShortcutKeyHandler(
         var isHolding = false
     }
 
-    private val presses = mutableMapOf<String, Press>()
+    private val presses = mutableMapOf<Pair<String?, String>, Press>()
 
     /** False when the key does nothing here, so the system can use it. */
-    fun onKeyDown(key: String): Boolean {
-        presses[key]?.let { press ->
-            if (press.held == null && press.tap?.repeats == true && isEnabled(press.tap)) perform(press.tap)
+    fun onKeyDown(key: String, deviceId: String? = null): Boolean {
+        presses[deviceId to key]?.let { press ->
+            if (press.held == null && press.tap?.repeats == true && isEnabled(press.tap)) perform(press.tap, deviceId)
             return true
         }
-        val tap = shortcuts().tapActionFor(key)?.takeIf(isEnabled)
-        val held = shortcuts().heldActionFor(key)?.takeIf(isEnabled)
+        val deviceShortcuts = shortcuts(deviceId)
+        val tap = deviceShortcuts.tapActionFor(key)?.takeIf(isEnabled)
+        val held = deviceShortcuts.heldActionFor(key)?.takeIf(isEnabled)
         if (tap == null && held == null) return false
         val press = Press(tap, held)
-        presses[key] = press
+        presses[deviceId to key] = press
         when {
-            held == null -> tap?.let(perform)
+            held == null -> tap?.let { perform(it, deviceId) }
             tap == null -> hold(press, held)
             else -> press.holdJob = scope.launch {
                 delay(HOLD_DELAY_MS)
@@ -138,11 +140,11 @@ internal class PlayerShortcutKeyHandler(
         return true
     }
 
-    fun onKeyUp(key: String): Boolean {
-        val press = presses.remove(key) ?: return false
+    fun onKeyUp(key: String, deviceId: String? = null): Boolean {
+        val press = presses.remove(deviceId to key) ?: return false
         val wasHolding = press.isHolding
         stop(press)
-        if (!wasHolding && press.held != null && press.tap != null && isEnabled(press.tap)) perform(press.tap)
+        if (!wasHolding && press.held != null && press.tap != null && isEnabled(press.tap)) perform(press.tap, deviceId)
         return true
     }
 

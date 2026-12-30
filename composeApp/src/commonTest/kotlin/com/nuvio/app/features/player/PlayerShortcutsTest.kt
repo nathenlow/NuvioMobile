@@ -29,9 +29,9 @@ class PlayerShortcutsTest {
         assertEquals(emptyList(), shortcuts.keysFor(PlayerShortcutAction.NextEpisode))
         assertEquals(PlayerShortcutAction.Mute, shortcuts.tapActionFor("n"))
 
-        val reset = shortcuts.withDefaults(PlayerShortcutAction.NextEpisode)
+        val reset = shortcuts.withInherited(PlayerShortcutAction.NextEpisode)
         assertEquals(PlayerShortcutAction.NextEpisode, reset.tapActionFor("n"))
-        assertTrue(reset.isDefault)
+        assertEquals(PlayerShortcuts(), reset)
     }
 
     @Test
@@ -126,7 +126,7 @@ class PlayerShortcutsTest {
         scope = this,
         shortcuts = { PlayerShortcuts() },
         isEnabled = isEnabled,
-        perform = { events += "tap $it" },
+        perform = { action, _ -> events += "tap $action" },
         startHold = { events += "start $it" },
         endHold = { events += "end $it" },
     )

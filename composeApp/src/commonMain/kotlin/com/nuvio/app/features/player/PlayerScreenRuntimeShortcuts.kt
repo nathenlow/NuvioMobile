@@ -19,6 +19,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import com.nuvio.app.features.player.skip.SkipInterval
 import com.nuvio.app.features.player.skip.internalSkipAction
+import kotlinx.coroutines.launch
+import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.getString
 
 private const val VOLUME_STEP = 1f / 15f
 private const val VOLUME_AFTER_UNMUTE = 0.3f
@@ -31,12 +34,18 @@ internal fun PlayerScreenRuntime.playerShortcutKeys(): Modifier {
     val handler = remember(runtime, keyScope) {
         PlayerShortcutKeyHandler(
             scope = keyScope,
-            shortcuts = { runtime.playerSettingsUiState.shortcuts },
+            shortcuts = { runtime.playerSettingsUiState.shortcuts.shortcutsFor(it) },
             isEnabled = { runtime.isShortcutEnabled(it) },
-            perform = { runtime.performShortcut(it) },
+            perform = { action, deviceId -> runtime.performShortcut(action, deviceId) },
             startHold = { runtime.activateHoldToSpeed(fromKey = true) },
             endHold = { runtime.deactivateHoldToSpeed() },
         )
+    }
+    // Remembers devices, so that they can get a profile when they are not connected.
+    val connectedDevices = rememberConnectedShortcutDevices()
+    LaunchedEffect(connectedDevices) { PlayerSettingsRepository.rememberShortcutDevices(connectedDevices) }
+    GamepadButtons { device, key, pressed ->
+        if (pressed) handler.onKeyDown(key, device.id) else handler.onKeyUp(key, device.id)
     }
     val focusRequester = remember { FocusRequester() }
     // A panel or its text fields may have taken the focus.
@@ -54,10 +63,12 @@ internal fun PlayerScreenRuntime.playerShortcutKeys(): Modifier {
 
 internal fun PlayerShortcutKeyHandler.onKeyEvent(event: KeyEvent): Boolean {
     val key = PlayerShortcutKeys.idOf(event.key) ?: return false
+    val deviceId = event.shortcutDevice()?.id
     return when (event.type) {
         // Combinations belong to the system.
-        KeyEventType.KeyDown -> !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && onKeyDown(key)
-        KeyEventType.KeyUp -> onKeyUp(key)
+        KeyEventType.KeyDown -> !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
+            onKeyDown(key, deviceId)
+        KeyEventType.KeyUp -> onKeyUp(key, deviceId)
         else -> false
     }
 }
@@ -74,7 +85,7 @@ private fun PlayerScreenRuntime.isShortcutEnabled(action: PlayerShortcutAction):
     }
 }
 
-internal fun PlayerScreenRuntime.performShortcut(action: PlayerShortcutAction) {
+internal fun PlayerScreenRuntime.performShortcut(action: PlayerShortcutAction, deviceId: String? = null) {
     when (action) {
         PlayerShortcutAction.PlayPause -> togglePlayback()
         PlayerShortcutAction.HoldSpeed -> Unit
@@ -99,6 +110,7 @@ internal fun PlayerScreenRuntime.performShortcut(action: PlayerShortcutAction) {
         PlayerShortcutAction.Episodes -> if (isSeries) togglePanel(showEpisodesPanel) { openEpisodesPanel() }
         PlayerShortcutAction.ResizeMode -> cycleResizeMode()
         PlayerShortcutAction.LockControls -> if (playerControlsLocked) unlockPlayerControls() else lockPlayerControls()
+        PlayerShortcutAction.SwitchProfile -> switchShortcutProfile(deviceId)
         PlayerShortcutAction.Close -> when {
             showPartyPanel -> showPartyPanel = false
             isPanelOpen || showChaptersPanel -> closePanels()
@@ -107,6 +119,17 @@ internal fun PlayerScreenRuntime.performShortcut(action: PlayerShortcutAction) {
                 args.onBack()
             }
         }
+    }
+}
+
+private fun PlayerScreenRuntime.switchShortcutProfile(deviceId: String?) {
+    val setup = PlayerSettingsRepository.uiState.value.shortcuts.switchProfile(deviceId) ?: return
+    PlayerSettingsRepository.setShortcuts(setup)
+    val name = setup.profile(setup.device(deviceId)?.activeProfileId)?.name
+    scope.launch {
+        showGestureMessage(
+            getString(Res.string.player_shortcut_profile_active, name ?: getString(Res.string.player_shortcut_profile_universal)),
+        )
     }
 }
 

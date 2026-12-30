@@ -11,6 +11,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,9 +22,12 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import com.nuvio.app.core.ui.NuvioTheme
+import com.nuvio.app.features.player.ConnectedShortcutDevice
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.player.PlayerSettingsStorage
 import com.nuvio.app.features.player.PlayerShortcutAction
+import com.nuvio.app.features.player.PlayerShortcutProfile
+import com.nuvio.app.features.player.PlayerShortcutSetup
 import com.nuvio.app.features.player.PlayerShortcuts
 import org.junit.Rule
 import org.junit.runner.RunWith
@@ -61,30 +65,60 @@ class PlaybackShortcutSettingsTest {
 
     @Test
     fun pressedKeysAreAddedMovedSavedAndReset() {
-        compose.setContent {
-            val settings by PlayerSettingsRepository.uiState.collectAsState()
-            NuvioTheme {
-                LazyColumn(Modifier.fillMaxSize()) {
-                    item { PlaybackShortcutSettings(isTablet = false, shortcuts = settings.shortcuts) }
-                }
-            }
-        }
+        showPage()
         compose.onNodeWithText("Next episode").performScrollTo().performClick()
         press(Key.NumPad6)
         press(Key.Spacebar)
         press(Key.Escape)
         compose.onNodeWithText("Esc no longer controls “Close player”.").assertIsDisplayed()
-        assertEquals(listOf("n", "num6", "space", "escape"), saved().keysFor(PlayerShortcutAction.NextEpisode))
-        assertEquals(emptyList(), saved().keysFor(PlayerShortcutAction.PlayPause))
+        assertEquals(listOf("n", "num6", "space", "escape"), saved().universal.keysFor(PlayerShortcutAction.NextEpisode))
+        assertEquals(emptyList(), saved().universal.keysFor(PlayerShortcutAction.PlayPause))
 
         compose.onNodeWithContentDescription("Remove N").performClick()
-        assertEquals(listOf("num6", "space", "escape"), saved().keysFor(PlayerShortcutAction.NextEpisode))
+        assertEquals(listOf("num6", "space", "escape"), saved().universal.keysFor(PlayerShortcutAction.NextEpisode))
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Num 6, Space, Esc").assertIsDisplayed()
 
         compose.onNodeWithText("Reset all shortcuts").performScrollTo().performClick()
         compose.waitForIdle()
-        assertEquals(PlayerShortcuts(), saved())
+        assertEquals(PlayerShortcuts(), saved().universal)
+    }
+
+    @Test
+    fun aGamepadGetsItsOwnProfile() {
+        devices = listOf(ConnectedShortcutDevice("pad", "Pad"))
+        showPage()
+        compose.onNodeWithText("Connected · Universal").assertIsDisplayed()
+        // Added directly: a text field in a dialog never becomes idle in Robolectric.
+        PlayerSettingsRepository.setShortcuts(
+            PlayerSettingsRepository.uiState.value.shortcuts.withProfile(PlayerShortcutProfile("films", "Films")),
+        )
+        compose.onNodeWithText("Films").performClick()
+
+        compose.onNodeWithText("Next episode").performScrollTo().performClick()
+        press(Key.ButtonA)
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("N, Button A").assertIsDisplayed()
+
+        compose.onNodeWithText("Pad").performScrollTo().performClick()
+        compose.onNode(hasText("Films") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Connected · Films").assertIsDisplayed()
+        assertEquals(PlayerShortcutAction.NextEpisode, saved().shortcutsFor("pad").tapActionFor("button_a"))
+        assertEquals(null, saved().shortcutsFor("other").tapActionFor("button_a"))
+    }
+
+    private var devices = emptyList<ConnectedShortcutDevice>()
+
+    private fun showPage() {
+        compose.setContent {
+            val settings by PlayerSettingsRepository.uiState.collectAsState()
+            NuvioTheme {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    item { PlaybackShortcutSettings(isTablet = false, setup = settings.shortcuts, connectedDevices = devices) }
+                }
+            }
+        }
     }
 
     private fun press(key: Key) {
@@ -92,5 +126,9 @@ class PlaybackShortcutSettingsTest {
         compose.waitForIdle()
     }
 
-    private fun saved() = PlayerShortcuts.decode(PlayerSettingsStorage.loadShortcuts())
+    private fun saved() = PlayerShortcutSetup.decode(
+        PlayerSettingsStorage.loadShortcuts(),
+        PlayerSettingsStorage.loadShortcutProfiles(),
+        PlayerSettingsStorage.loadShortcutDevices(),
+    )
 }

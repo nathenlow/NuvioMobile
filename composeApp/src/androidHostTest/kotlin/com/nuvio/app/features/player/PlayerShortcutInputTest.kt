@@ -20,7 +20,10 @@ import kotlinx.coroutines.test.TestScope
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,6 +53,15 @@ class PlayerShortcutInputTest {
         )
     }
 
+    @BeforeTest
+    fun initialize() {
+        PlayerSettingsStorage.initialize(RuntimeEnvironment.getApplication())
+        PlayerSettingsRepository.clearLocalState()
+    }
+
+    @AfterTest
+    fun clearState() = PlayerSettingsRepository.clearLocalState()
+
     private fun setPlayerContent() = compose.setContent {
         Box(Modifier.size(100.dp).testTag("player").then(runtime.playerShortcutKeys()).focusable())
     }
@@ -72,9 +84,11 @@ class PlayerShortcutInputTest {
     @Test
     fun changedKeysReplaceTheDefaults() {
         runtime.playerSettingsUiState = runtime.playerSettingsUiState.copy(
-            shortcuts = PlayerShortcuts()
-                .withKey(PlayerShortcutAction.SeekForward, "num6")
-                .withoutKey(PlayerShortcutAction.SeekForward, "right"),
+            shortcuts = PlayerShortcutSetup(
+                universal = PlayerShortcuts()
+                    .withKey(PlayerShortcutAction.SeekForward, "num6")
+                    .withoutKey(PlayerShortcutAction.SeekForward, "right"),
+            ),
         )
         setPlayerContent()
         press(Key.DirectionRight)

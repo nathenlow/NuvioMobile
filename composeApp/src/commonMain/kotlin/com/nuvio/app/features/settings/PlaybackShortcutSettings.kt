@@ -6,19 +6,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,57 +32,323 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import com.nuvio.app.core.ui.Chip
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogButtons
+import com.nuvio.app.core.ui.DialogOption
 import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.player.ConnectedShortcutDevice
+import com.nuvio.app.features.player.GamepadButtons
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.player.PlayerShortcutAction
+import com.nuvio.app.features.player.PlayerShortcutDevice
 import com.nuvio.app.features.player.PlayerShortcutKeys
+import com.nuvio.app.features.player.PlayerShortcutProfile
+import com.nuvio.app.features.player.PlayerShortcutSetup
 import com.nuvio.app.features.player.PlayerShortcuts
+import com.nuvio.app.features.player.rememberConnectedShortcutDevices
 import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+
+private sealed interface ShortcutSettingsDialog {
+    data class Keys(val action: PlayerShortcutAction) : ShortcutSettingsDialog
+    data class Device(val id: String) : ShortcutSettingsDialog
+
+    /** Names a new or existing profile. */
+    data class Name(val profile: PlayerShortcutProfile) : ShortcutSettingsDialog
+    data class Delete(val profile: PlayerShortcutProfile) : ShortcutSettingsDialog
+}
 
 @Composable
 internal fun PlaybackShortcutSettings(
     isTablet: Boolean,
-    shortcuts: PlayerShortcuts,
+    setup: PlayerShortcutSetup,
+    connectedDevices: List<ConnectedShortcutDevice> = rememberConnectedShortcutDevices(),
 ) {
-    var editing by remember { mutableStateOf<PlayerShortcutAction?>(null) }
-    SettingsSection(
-        title = stringResource(Res.string.settings_playback_page_shortcuts),
+    var dialog by remember { mutableStateOf<ShortcutSettingsDialog?>(null) }
+    var selectedProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+    val profile = setup.profile(selectedProfileId)
+    val shortcuts = setup.shortcutsOf(profile?.id)
+    LaunchedEffect(connectedDevices) { PlayerSettingsRepository.rememberShortcutDevices(connectedDevices) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 12.dp)) {
+        SettingsSection(title = stringResource(Res.string.player_shortcut_devices), isTablet = isTablet) {
+            SettingsGroup(isTablet = isTablet) {
+                DeviceRows(isTablet, setup, connectedDevices) { dialog = ShortcutSettingsDialog.Device(it) }
+            }
+        }
+        SettingsSection(title = stringResource(Res.string.player_shortcut_profiles), isTablet = isTablet) {
+            SettingsGroup(isTablet = isTablet) {
+                ProfileRows(
+                    isTablet = isTablet,
+                    setup = setup,
+                    selected = profile,
+                    onSelect = { selectedProfileId = it },
+                    onDialog = { dialog = it },
+                )
+            }
+        }
+        SettingsSection(
+            title = profile?.name ?: stringResource(Res.string.player_shortcut_profile_universal),
+            isTablet = isTablet,
+        ) {
+            SettingsGroup(isTablet = isTablet) {
+                PlayerShortcutAction.entries.forEach { action ->
+                    val keys = shortcuts.keysFor(action)
+                        .joinToString(", ", transform = PlayerShortcutKeys::labelOf)
+                        .ifEmpty { stringResource(Res.string.player_shortcut_not_set) }
+                    SettingsNavigationRow(
+                        title = stringResource(action.labelRes),
+                        description = if (profile != null && action !in shortcuts.changed) {
+                            stringResource(Res.string.player_shortcut_from_universal, keys)
+                        } else {
+                            keys
+                        },
+                        isTablet = isTablet,
+                        onClick = { dialog = ShortcutSettingsDialog.Keys(action) },
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
+                }
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.player_shortcut_reset_all),
+                    description = null,
+                    enabled = shortcuts.changed.isNotEmpty(),
+                    isTablet = isTablet,
+                    onClick = {
+                        PlayerSettingsRepository.setShortcuts(
+                            setup.withShortcuts(profile?.id, shortcuts.copy(changed = emptyMap())),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    val dismiss = { dialog = null }
+    when (val open = dialog) {
+        is ShortcutSettingsDialog.Keys -> ShortcutDialog(
+            action = open.action,
+            shortcuts = shortcuts,
+            resetLabel = stringResource(
+                if (profile == null) Res.string.action_reset else Res.string.player_shortcut_use_universal,
+            ),
+            onChange = { PlayerSettingsRepository.setShortcuts(setup.withShortcuts(profile?.id, it)) },
+            onDismiss = dismiss,
+        )
+        is ShortcutSettingsDialog.Device -> setup.device(open.id)?.let { device ->
+            DeviceDialog(setup = setup, device = device, onDismiss = dismiss)
+        }
+        is ShortcutSettingsDialog.Name -> ProfileNameDialog(
+            name = open.profile.name,
+            onSave = { name ->
+                PlayerSettingsRepository.setShortcuts(setup.withProfile(open.profile.copy(name = name)))
+                selectedProfileId = open.profile.id
+                dialog = null
+            },
+            onDismiss = dismiss,
+        )
+        is ShortcutSettingsDialog.Delete -> DialogSurface(
+            onDismissRequest = dismiss,
+            title = stringResource(Res.string.action_delete_confirm_title),
+            message = open.profile.name,
+        ) {
+            DialogButtons {
+                DialogButton(text = stringResource(Res.string.action_cancel), onClick = dismiss)
+                DialogButton(
+                    text = stringResource(Res.string.action_delete),
+                    style = DialogButtonStyle.Destructive,
+                    onClick = {
+                        PlayerSettingsRepository.setShortcuts(setup.withoutProfile(open.profile.id))
+                        selectedProfileId = null
+                        dialog = null
+                    },
+                )
+            }
+        }
+        null -> Unit
+    }
+}
+
+@Composable
+private fun DeviceRows(
+    isTablet: Boolean,
+    setup: PlayerShortcutSetup,
+    connectedDevices: List<ConnectedShortcutDevice>,
+    onClick: (String) -> Unit,
+) {
+    if (setup.devices.isEmpty()) {
+        Text(
+            text = stringResource(Res.string.player_shortcut_devices_empty),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.nuvio.colors.textMuted,
+            modifier = Modifier.padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = if (isTablet) 16.dp else 14.dp),
+        )
+    }
+    val connectedIds = connectedDevices.map { it.id }.toSet()
+    setup.devices.sortedByDescending { it.id in connectedIds }.forEachIndexed { index, device ->
+        if (index > 0) SettingsGroupDivider(isTablet = isTablet)
+        val profileName = setup.profile(device.activeProfileId)?.name
+            ?: stringResource(Res.string.player_shortcut_profile_universal)
+        SettingsNavigationRow(
+            title = device.name,
+            description = if (device.id in connectedIds) {
+                stringResource(Res.string.player_shortcut_device_connected, profileName)
+            } else {
+                profileName
+            },
+            isTablet = isTablet,
+            onClick = { onClick(device.id) },
+        )
+    }
+}
+
+@Composable
+private fun ProfileRows(
+    isTablet: Boolean,
+    setup: PlayerShortcutSetup,
+    selected: PlayerShortcutProfile?,
+    onSelect: (String?) -> Unit,
+    onDialog: (ShortcutSettingsDialog) -> Unit,
+) {
+    val universalName = stringResource(Res.string.player_shortcut_profile_universal)
+    val copyName = stringResource(Res.string.player_shortcut_profile_copy_name, selected?.name ?: universalName)
+    val linkedDevices = setup.devices.filter { selected?.id in it.profileIds }.joinToString(", ") { it.name }
+    SettingsChipRow(
+        title = selected?.name ?: universalName,
+        description = stringResource(
+            if (selected == null) {
+                Res.string.player_shortcut_profile_universal_description
+            } else {
+                Res.string.player_shortcut_profile_description
+            },
+        ),
+        footer = linkedDevices.ifEmpty { null },
         isTablet = isTablet,
     ) {
-        SettingsGroup(isTablet = isTablet) {
-            PlayerShortcutAction.entries.forEach { action ->
-                SettingsNavigationRow(
-                    title = stringResource(action.labelRes),
-                    description = shortcuts.keysFor(action)
-                        .joinToString(", ", transform = PlayerShortcutKeys::labelOf)
-                        .ifEmpty { stringResource(Res.string.player_shortcut_not_set) },
-                    isTablet = isTablet,
-                    onClick = { editing = action },
+        Chip(label = universalName, selected = selected == null, onClick = { onSelect(null) })
+        setup.profiles.forEach { profile ->
+            Chip(label = profile.name, selected = profile == selected, onClick = { onSelect(profile.id) })
+        }
+    }
+    val actions = buildList<Pair<StringResource, () -> Unit>> {
+        add(
+            Res.string.player_shortcut_profile_add to {
+                onDialog(ShortcutSettingsDialog.Name(PlayerShortcutProfile(PlayerShortcutSetup.newProfileId(), "")))
+            },
+        )
+        add(
+            Res.string.player_shortcut_profile_copy to {
+                onDialog(
+                    ShortcutSettingsDialog.Name(
+                        PlayerShortcutProfile(
+                            id = PlayerShortcutSetup.newProfileId(),
+                            name = copyName,
+                            keys = selected?.keys ?: PlayerShortcutAction.entries.associateWith(setup.universal::keysFor),
+                        ),
+                    ),
                 )
-                SettingsGroupDivider(isTablet = isTablet)
+            },
+        )
+        if (selected != null) {
+            add(Res.string.player_shortcut_profile_rename to { onDialog(ShortcutSettingsDialog.Name(selected)) })
+            add(Res.string.player_shortcut_profile_delete to { onDialog(ShortcutSettingsDialog.Delete(selected)) })
+        }
+    }
+    actions.forEach { (label, onClick) ->
+        SettingsGroupDivider(isTablet = isTablet)
+        SettingsNavigationRow(title = stringResource(label), description = null, isTablet = isTablet, onClick = onClick)
+    }
+}
+
+/** Links profiles to a device and chooses the active one. */
+@Composable
+private fun DeviceDialog(
+    setup: PlayerShortcutSetup,
+    device: PlayerShortcutDevice,
+    onDismiss: () -> Unit,
+) {
+    val active = setup.profile(device.activeProfileId)
+    DialogSurface(
+        onDismissRequest = onDismiss,
+        title = device.name,
+        message = stringResource(Res.string.player_shortcut_device_message),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DialogOption(
+                text = stringResource(Res.string.player_shortcut_profile_universal),
+                selected = active == null,
+                onClick = { PlayerSettingsRepository.setShortcuts(setup.activate(device.id, null)) },
+            )
+            setup.profiles.forEach { profile ->
+                val isLinked = profile.id in device.profileIds
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DialogOption(
+                        text = profile.name,
+                        description = if (isLinked) stringResource(Res.string.player_shortcut_device_linked) else null,
+                        selected = profile == active,
+                        onClick = { PlayerSettingsRepository.setShortcuts(setup.activate(device.id, profile.id)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (isLinked) {
+                        IconButton(
+                            onClick = { PlayerSettingsRepository.setShortcuts(setup.unlink(device.id, profile.id)) },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(Res.string.player_shortcut_device_unlink, profile.name),
+                                tint = MaterialTheme.nuvio.colors.textMuted,
+                            )
+                        }
+                    }
+                }
             }
-            SettingsNavigationRow(
-                title = stringResource(Res.string.player_shortcut_reset_all),
-                description = null,
-                enabled = !shortcuts.isDefault,
-                isTablet = isTablet,
-                onClick = { PlayerSettingsRepository.setShortcuts(PlayerShortcuts()) },
+        }
+        DialogButtons {
+            DialogButton(
+                text = stringResource(Res.string.player_shortcut_device_forget),
+                onClick = {
+                    PlayerSettingsRepository.setShortcuts(setup.withoutDevice(device.id))
+                    onDismiss()
+                },
+            )
+            DialogButton(
+                text = stringResource(Res.string.action_done),
+                style = DialogButtonStyle.Primary,
+                onClick = onDismiss,
             )
         }
     }
-    editing?.let { action ->
-        ShortcutDialog(
-            action = action,
-            shortcuts = shortcuts,
-            onChange = PlayerSettingsRepository::setShortcuts,
-            onDismiss = { editing = null },
+}
+
+@Composable
+private fun ProfileNameDialog(name: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var draft by remember { mutableStateOf(name) }
+    DialogSurface(onDismissRequest = onDismiss, title = stringResource(Res.string.player_shortcut_profile_name)) {
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            colors = sheetFieldColors(),
         )
+        DialogButtons {
+            DialogButton(text = stringResource(Res.string.action_cancel), onClick = onDismiss)
+            DialogButton(
+                text = stringResource(Res.string.action_save),
+                style = DialogButtonStyle.Primary,
+                enabled = draft.isNotBlank(),
+                onClick = { onSave(draft.trim()) },
+            )
+        }
     }
 }
 
@@ -86,6 +356,7 @@ internal fun PlaybackShortcutSettings(
 private fun ShortcutDialog(
     action: PlayerShortcutAction,
     shortcuts: PlayerShortcuts,
+    resetLabel: String,
     onChange: (PlayerShortcuts) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -93,6 +364,12 @@ private fun ShortcutDialog(
     val focusRequester = remember { FocusRequester() }
     var takenFrom by remember { mutableStateOf<Pair<String, PlayerShortcutAction>?>(null) }
     LaunchedEffect(focusRequester) { focusRequester.requestFocus() }
+    fun addKey(key: String) {
+        if (key in shortcuts.keysFor(action)) return
+        takenFrom = shortcuts.conflictFor(action, key)?.let { key to it }
+        onChange(shortcuts.withKey(action, key))
+    }
+    GamepadButtons { _, key, pressed -> if (pressed) addKey(key) }
 
     DialogSurface(
         onDismissRequest = onDismiss,
@@ -101,10 +378,7 @@ private fun ShortcutDialog(
         // Comes before the buttons and the dialog itself, so that Enter, Space and Esc can be shortcuts too.
         modifier = Modifier.onPreviewKeyEvent { event ->
             val key = PlayerShortcutKeys.idOf(event.key) ?: return@onPreviewKeyEvent false
-            if (event.type == KeyEventType.KeyDown && key !in shortcuts.keysFor(action)) {
-                takenFrom = shortcuts.conflictFor(action, key)?.let { key to it }
-                onChange(shortcuts.withKey(action, key))
-            }
+            if (event.type == KeyEventType.KeyDown) addKey(key)
             true
         },
     ) {
@@ -162,11 +436,11 @@ private fun ShortcutDialog(
         }
         DialogButtons {
             DialogButton(
-                text = stringResource(Res.string.action_reset),
-                enabled = shortcuts.keysFor(action) != action.defaultKeys,
+                text = resetLabel,
+                enabled = shortcuts.keysFor(action) != shortcuts.inheritedKeysFor(action),
                 onClick = {
                     takenFrom = null
-                    onChange(shortcuts.withDefaults(action))
+                    onChange(shortcuts.withInherited(action))
                 },
             )
             DialogButton(
