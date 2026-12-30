@@ -227,7 +227,7 @@ private fun ProfileRows(
                 Res.string.player_shortcut_profile_description
             },
         ),
-        footer = linkedDevices.ifEmpty { null },
+        footer = if (linkedDevices.isEmpty()) null else stringResource(Res.string.player_shortcut_profile_linked_to, linkedDevices),
         isTablet = isTablet,
     ) {
         Chip(label = universalName, selected = selected == null, onClick = { onSelect(null) })

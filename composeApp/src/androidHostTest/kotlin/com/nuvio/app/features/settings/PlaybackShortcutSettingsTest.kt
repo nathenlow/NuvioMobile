@@ -104,6 +104,7 @@ class PlaybackShortcutSettingsTest {
         compose.onNode(hasText("Films") and hasAnyAncestor(isDialog())).performClick()
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Connected · Films").assertIsDisplayed()
+        compose.onNodeWithText("Linked to: Pad").assertIsDisplayed()
         assertEquals(PlayerShortcutAction.NextEpisode, saved().shortcutsFor("pad").tapActionFor("button_a"))
         assertEquals(null, saved().shortcutsFor("other").tapActionFor("button_a"))
     }

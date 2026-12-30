@@ -2732,6 +2732,7 @@
     <string name="player_shortcut_devices_empty">Connect a keyboard, remote, or gamepad to give it its own profile.</string>
     <string name="player_shortcut_device_connected">Connected · %1$s</string>
     <string name="player_shortcut_device_message">Choose the profile this device uses now. The “Switch profile” key goes through its linked profiles.</string>
+    <string name="player_shortcut_profile_linked_to">Linked to: %1$s</string>
     <string name="player_shortcut_device_linked">Linked</string>
     <string name="player_shortcut_device_unlink">Unlink %1$s</string>
     <string name="player_shortcut_device_forget">Forget device</string>
