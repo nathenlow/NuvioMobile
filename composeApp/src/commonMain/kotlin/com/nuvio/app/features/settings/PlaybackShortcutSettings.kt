@@ -53,6 +53,7 @@ import com.nuvio.app.features.player.PlayerShortcutRecorder
 import com.nuvio.app.features.player.PlayerShortcutSetup
 import com.nuvio.app.features.player.PlayerShortcutTrigger
 import com.nuvio.app.features.player.PlayerShortcuts
+import com.nuvio.app.features.player.isCancelled
 import com.nuvio.app.features.player.keepsKeyboardFocus
 import com.nuvio.app.features.player.rememberConnectedShortcutDevices
 import com.nuvio.app.features.player.repeatsGamepadButton
@@ -263,10 +264,10 @@ private fun ProfileRows(
     SettingsChipRow(
         title = selected?.name ?: universalName,
         description = stringResource(
-            if (selected == null) {
-                Res.string.player_shortcut_profile_universal_description
-            } else {
-                Res.string.player_shortcut_profile_description
+            when {
+                selected == null -> Res.string.player_shortcut_profile_universal_description
+                selected.keys.size < PlayerShortcutAction.entries.size -> Res.string.player_shortcut_profile_description
+                else -> Res.string.player_shortcut_profile_full_description
             },
         ),
         footer = if (linkedDevices.isEmpty()) null else stringResource(Res.string.player_shortcut_profile_linked_to, linkedDevices),
@@ -422,10 +423,7 @@ private fun ShortcutDialog(
     }
     val scope = rememberCoroutineScope()
     val currentAddKey by rememberUpdatedState(::addKey)
-    val recorder = remember(scope) { PlayerShortcutRecorder(scope) { currentAddKey(it.id) } }
-    GamepadButtons { device, key, pressed ->
-        if (pressed) recorder.onKeyDown(key, device.id) else recorder.onKeyUp(key, device.id)
-    }
+    val recorder = remember(scope) { PlayerShortcutRecorder(scope) { currentAddKey(action.keyFor(it)) } }
     var isListening by remember { mutableStateOf(false) }
 
     DialogSurface(
@@ -440,9 +438,10 @@ private fun ShortcutDialog(
             val key = PlayerShortcutKeys.idOf(event.key) ?: return@onPreviewKeyEvent false
             val device = event.shortcutDevice()
             device?.let { PlayerSettingsRepository.rememberShortcutDevices(listOf(it)) }
-            when (event.type) {
-                KeyEventType.KeyDown -> recorder.onKeyDown(key, device?.id, PlayerShortcutKeys.modifiersOf(event))
-                KeyEventType.KeyUp -> recorder.onKeyUp(key, device?.id)
+            when {
+                event.isCancelled() -> recorder.reset()
+                event.type == KeyEventType.KeyDown -> recorder.onKeyDown(key, device?.id, PlayerShortcutKeys.modifiersOf(event))
+                event.type == KeyEventType.KeyUp -> recorder.onKeyUp(key, device?.id)
             }
             true
         }.onFocusChanged {
@@ -450,6 +449,10 @@ private fun ShortcutDialog(
             if (!isListening) recorder.reset()
         }.keepsKeyboardFocus(),
     ) {
+        // In here, because on Android a dialog is a window of its own, which gets the events.
+        GamepadButtons(onCancel = recorder::reset) { device, key, pressed ->
+            if (pressed) recorder.onKeyDown(key, device.id) else recorder.onKeyUp(key, device.id)
+        }
         val keys = shortcuts.keysFor(action)
         val scrollState = rememberScrollState()
         LaunchedEffect(keys) {

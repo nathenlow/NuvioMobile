@@ -152,6 +152,15 @@ class PlayerShortcutInputTest {
     }
 
     @Test
+    fun aTouchDoesNotEndTheSpeedOfAHeldKey() {
+        runtime.activateHoldToSpeed(fromKey = true)
+        runtime.deactivateHoldToSpeed()
+        assertEquals(listOf("speed 2.0"), calls)
+        runtime.deactivateHoldToSpeed(fromKey = true)
+        assertEquals(listOf("speed 2.0", "speed 1.0"), calls)
+    }
+
+    @Test
     fun aFocusedPanelKeepsTheFocusAndGivesItBack() {
         val field = FocusRequester()
         compose.setContent {
@@ -184,19 +193,21 @@ class PlayerShortcutInputTest {
     fun aSyncWithoutShortcutsKeepsThemAndAResetIsSynced() {
         val mute = PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "x")
         PlayerSettingsRepository.updateShortcuts {
-            it.copy(universal = mute, devices = listOf(PlayerShortcutDevice("pad", "Pad")))
+            it.copy(universal = mute, profiles = listOf(PlayerShortcutProfile("films", "Films")), devices = listOf(PlayerShortcutDevice("pad", "Pad")))
         }
         val exported = PlayerSettingsStorage.exportToSyncPayload()
         assertTrue("player_shortcuts" in exported)
         assertFalse("player_shortcut_devices" in exported)
-        PlayerSettingsStorage.replaceFromSyncPayload(JsonObject(exported - "player_shortcuts"))
-        assertEquals(mute.encode(), PlayerSettingsStorage.loadShortcuts())
+        PlayerSettingsStorage.replaceFromSyncPayload(JsonObject(exported - "player_shortcuts" - "player_shortcut_profiles"))
+        assertEquals(exported, PlayerSettingsStorage.exportToSyncPayload())
 
-        PlayerSettingsRepository.updateShortcuts { it.copy(universal = PlayerShortcuts()) }
+        PlayerSettingsRepository.updateShortcuts { it.copy(universal = PlayerShortcuts(), profiles = emptyList()) }
         val reset = PlayerSettingsStorage.exportToSyncPayload()
         PlayerSettingsStorage.saveShortcuts(mute.encode())
+        PlayerSettingsStorage.saveShortcutProfiles(exported.getValue("player_shortcut_profiles").toString())
         PlayerSettingsStorage.replaceFromSyncPayload(reset)
         assertEquals("", PlayerSettingsStorage.loadShortcuts())
+        assertEquals("[]", PlayerSettingsStorage.loadShortcutProfiles())
     }
 
     @Test

@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 
 @Composable
@@ -42,15 +44,29 @@ internal actual fun rememberConnectedShortcutDevices(): List<ConnectedShortcutDe
 
 internal actual fun ComposeKeyEvent.shortcutDevice(): ConnectedShortcutDevice? = nativeKeyEvent.device?.toShortcutDevice()
 
+internal actual fun ComposeKeyEvent.isCancelled(): Boolean = nativeKeyEvent.isCanceled
+
+internal actual fun ComposeKeyEvent.isRepeat(): Boolean = nativeKeyEvent.repeatCount > 0
+
 internal actual fun ComposeKeyEvent.repeatsGamepadButton(): Boolean = false
 
 /** Android sends gamepad buttons as key events, except the triggers of some gamepads, such as those for Xbox. */
 @Composable
-internal actual fun GamepadButtons(onButton: (device: ConnectedShortcutDevice, key: String, pressed: Boolean) -> Unit) {
+internal actual fun GamepadButtons(
+    onCancel: () -> Unit,
+    onButton: (device: ConnectedShortcutDevice, key: String, pressed: Boolean) -> Unit,
+) {
     val view = LocalView.current
     val currentOnButton by rememberUpdatedState(onButton)
+    val triggers = remember { GamepadTriggers { device, key, pressed -> currentOnButton(device, key, pressed) } }
+    // Unlike for keys, Android does not end the press of a trigger in these cases.
+    val connectedDevices = rememberConnectedShortcutDevices()
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(connectedDevices, isWindowFocused) {
+        triggers.reset()
+        onCancel()
+    }
     DisposableEffect(view) {
-        val triggers = GamepadTriggers { device, key, pressed -> currentOnButton(device, key, pressed) }
         val listener = View.OnGenericMotionListener { _, event ->
             val device = event.device
             if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && device != null &&
@@ -86,6 +102,8 @@ internal class GamepadTriggers(
         if (isPressed) pressed += button else pressed -= button
         onButton(device, key, isPressed)
     }
+
+    fun reset() = pressed.clear()
 
     private companion object {
         const val PRESSED_FROM = 0.5f

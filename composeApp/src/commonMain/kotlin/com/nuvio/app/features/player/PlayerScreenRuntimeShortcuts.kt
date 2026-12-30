@@ -33,21 +33,21 @@ internal fun PlayerScreenRuntime.playerShortcutKeys(): Modifier {
             isEnabled = { runtime.isShortcutEnabled(it) },
             perform = { action, deviceId -> runtime.performShortcut(action, deviceId) },
             startHold = { runtime.activateHoldToSpeed(fromKey = true) },
-            endHold = { runtime.deactivateHoldToSpeed() },
+            endHold = { runtime.deactivateHoldToSpeed(fromKey = true) },
         )
     }
     // Remembers devices, so that they can get a profile when they are not connected.
     val connectedDevices = rememberConnectedShortcutDevices()
     LaunchedEffect(connectedDevices) { PlayerSettingsRepository.rememberShortcutDevices(connectedDevices) }
-    GamepadButtons { device, key, pressed ->
+    GamepadButtons(onCancel = handler::release) { device, key, pressed ->
         when {
             !pressed -> handler.onKeyUp(key, device.id)
             // These buttons do not go through the focus, so a dialog cannot keep them.
-            !isPlayerDialogOpen -> handler.onKeyDown(key, device.id)
+            !isPlayerDialogOpen -> handler.onKeyDown(key, device.id, platformRepeats = false)
         }
     }
-    // An open menu, or the watch party chat, may need the focus.
-    val takesKeys = !isMenuOpen && !showChaptersPanel && !isPanelFocused
+    // An open menu or dialog, or the watch party chat, may need the focus.
+    val takesKeys = !isMenuOpen && !showChaptersPanel && !isPanelFocused && !isPlayerDialogOpen
     ReceiveKeyPresses(active = takesKeys)
     DisposableEffect(handler) {
         onDispose { handler.release() }
@@ -68,6 +68,12 @@ internal fun PlayerShortcutKeyHandler.onKeyEvent(event: KeyEvent): Boolean {
     if (event.repeatsGamepadButton()) return true
     val key = PlayerShortcutKeys.idOf(event.key) ?: return false
     val deviceId = event.shortcutDevice()?.id
+    if (event.isCancelled()) {
+        release()
+        return true
+    }
+    // A key that went down before the player listened, or as a combination of the system.
+    if (event.isRepeat() && !isDown(key, deviceId)) return PlayerShortcutKeys.isGamepadButton(key)
     return when (event.type) {
         KeyEventType.KeyDown -> onKeyDown(key, deviceId, PlayerShortcutKeys.modifiersOf(event))
         KeyEventType.KeyUp -> onKeyUp(key, deviceId)
@@ -126,8 +132,12 @@ internal fun PlayerScreenRuntime.performShortcut(action: PlayerShortcutAction, d
 }
 
 private fun PlayerScreenRuntime.switchShortcutProfile(deviceId: String?) {
-    val setup = PlayerSettingsRepository.uiState.value.shortcuts.switchProfile(deviceId) ?: return
-    PlayerSettingsRepository.updateShortcuts { setup }
+    var switched: PlayerShortcutSetup? = null
+    PlayerSettingsRepository.updateShortcuts { latest ->
+        switched = latest.switchProfile(deviceId)
+        switched ?: latest
+    }
+    val setup = switched ?: return
     val name = setup.device(deviceId)?.let(setup::activeProfile)?.name
     scope.launch {
         showGestureMessage(

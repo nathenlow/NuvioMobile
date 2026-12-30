@@ -286,6 +286,7 @@ internal fun PlayerScreenRuntime.cyclePlaybackSpeed() {
     val next = speeds.firstOrNull { it > current + 0.01f } ?: speeds.first()
     partyRateNudge = null
     playerController?.setPlaybackSpeed(next)
+    playbackSnapshot = playbackSnapshot.copy(playbackSpeed = next)
     publishPartyPlayback(rate = next)
     showGestureMessage(formatPlaybackSpeedLabel(next))
     controlsVisible = true
@@ -307,6 +308,7 @@ internal fun PlayerScreenRuntime.activateHoldToSpeed(fromKey: Boolean = false): 
 
     isHoldToSpeedGestureActive = true
     speedBoostRestoreSpeed = currentSpeed
+    isSpeedBoostFromKey = fromKey
     controller.setPlaybackSpeed(targetSpeed)
     liveGestureFeedback = GestureFeedbackState(
         message = formatPlaybackSpeedLabel(targetSpeed),
@@ -316,10 +318,14 @@ internal fun PlayerScreenRuntime.activateHoldToSpeed(fromKey: Boolean = false): 
     return true
 }
 
-internal fun PlayerScreenRuntime.deactivateHoldToSpeed() {
+/** Every touch ends with this, which must not end the speed-up of a key that is still held. */
+internal fun PlayerScreenRuntime.deactivateHoldToSpeed(fromKey: Boolean = false) {
+    if (speedBoostRestoreSpeed != null && isSpeedBoostFromKey != fromKey) return
     isHoldToSpeedGestureActive = false
     val restoreSpeed = speedBoostRestoreSpeed ?: return
     playerController?.setPlaybackSpeed(restoreSpeed)
+    // The player reports it a little later, and until then a new press would see the old speed.
+    playbackSnapshot = playbackSnapshot.copy(playbackSpeed = restoreSpeed)
     speedBoostRestoreSpeed = null
     liveGestureFeedback = null
 }
@@ -362,7 +368,7 @@ internal fun PlayerScreenRuntime.rememberSurfaceGestureCallbacks(): PlayerSurfac
         onSurfaceTap = onSurfaceTap,
         onSurfaceDoubleTap = onSurfaceDoubleTap,
         activateHoldToSpeed = rememberUpdatedState { activateHoldToSpeed() },
-        deactivateHoldToSpeed = rememberUpdatedState(::deactivateHoldToSpeed),
+        deactivateHoldToSpeed = rememberUpdatedState { deactivateHoldToSpeed() },
         showHorizontalSeekPreview = rememberUpdatedState(::showHorizontalSeekPreview),
         showBrightnessFeedback = rememberUpdatedState(::showBrightnessFeedback),
         showVolumeFeedback = rememberUpdatedState(::showVolumeFeedback),

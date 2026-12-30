@@ -11,7 +11,7 @@ enum class PlayerShortcutAction(
     val defaultKeys: List<String>,
     /** Repeats while the key is held down. */
     val repeats: Boolean = false,
-    /** Lasts for as long as the key is held down. */
+    /** Lasts for as long as the key is held down, so its keys are always holds. */
     val whileHeld: Boolean = false,
 ) {
     PlayPause("play_pause", Res.string.player_shortcut_play_pause, listOf("space")),
@@ -33,6 +33,10 @@ enum class PlayerShortcutAction(
     LockControls("lock_controls", Res.string.player_shortcut_lock_controls, listOf("l")),
     SwitchProfile("switch_profile", Res.string.player_shortcut_switch_profile, listOf("p")),
     Close("close", Res.string.player_shortcut_close, listOf("escape")),
+    ;
+
+    internal fun keyFor(trigger: PlayerShortcutTrigger): String =
+        (if (whileHeld) trigger.copy(isHold = true) else trigger).id
 }
 
 /**
@@ -92,5 +96,5 @@ internal fun encodeShortcutKeys(keys: Map<PlayerShortcutAction, List<String>>): 
 
 internal fun decodeShortcutKeys(saved: Map<String, List<String>>): Map<PlayerShortcutAction, List<String>> =
     PlayerShortcutAction.entries.mapNotNull { action ->
-        saved[action.id]?.let { keys -> action to keys.mapNotNull { PlayerShortcutTrigger.parse(it)?.id }.distinct() }
+        saved[action.id]?.let { keys -> action to keys.mapNotNull { PlayerShortcutTrigger.parse(it)?.let(action::keyFor) }.distinct() }
     }.toMap()

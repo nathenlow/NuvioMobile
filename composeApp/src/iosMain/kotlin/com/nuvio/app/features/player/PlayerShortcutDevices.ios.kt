@@ -19,6 +19,7 @@ import platform.GameController.GCKeyboard
 import platform.GameController.GCKeyboardDidConnectNotification
 import platform.GameController.GCKeyboardDidDisconnectNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIPressPhase
 
 /** iOS reports every connected keyboard as one. */
 private val anyKeyboard = ConnectedShortcutDevice("keyboard", "Keyboard")
@@ -64,6 +65,10 @@ internal actual fun rememberConnectedShortcutDevices(): List<ConnectedShortcutDe
 
 internal actual fun KeyEvent.shortcutDevice(): ConnectedShortcutDevice? = anyKeyboard
 
+internal actual fun KeyEvent.isCancelled(): Boolean = uikitEventOrNull?.phase == UIPressPhase.UIPressPhaseCancelled
+
+internal actual fun KeyEvent.isRepeat(): Boolean = false
+
 /** iOS also sends some gamepad buttons, such as B and X, as presses without a keyboard key. */
 internal actual fun KeyEvent.repeatsGamepadButton(): Boolean {
     val press = uikitEventOrNull ?: return false
@@ -71,25 +76,18 @@ internal actual fun KeyEvent.repeatsGamepadButton(): Boolean {
 }
 
 @Composable
-internal actual fun GamepadButtons(onButton: (device: ConnectedShortcutDevice, key: String, pressed: Boolean) -> Unit) {
+internal actual fun GamepadButtons(
+    onCancel: () -> Unit,
+    onButton: (device: ConnectedShortcutDevice, key: String, pressed: Boolean) -> Unit,
+) {
     val currentOnButton by rememberUpdatedState(onButton)
-    val heldButtons = remember { mutableSetOf<Pair<ConnectedShortcutDevice, String>>() }
-    // iOS may not report the release of a button when its gamepad disconnects or the app goes to the background.
-    fun releaseButtons(isGone: (ConnectedShortcutDevice) -> Boolean) = heldButtons.filter { isGone(it.first) }.forEach {
-        heldButtons -= it
-        currentOnButton(it.first, it.second, false)
+    val currentOnCancel by rememberUpdatedState(onCancel)
+    NotificationEffect(connectionNotifications) { listenToGamepads() }
+    NotificationEffect(listOf(GCControllerDidDisconnectNotification, UIApplicationWillResignActiveNotification)) {
+        currentOnCancel()
     }
-    NotificationEffect(connectionNotifications) {
-        listenToGamepads()
-        val connected = gamepads().map { it.toShortcutDevice() }
-        releaseButtons { it !in connected }
-    }
-    NotificationEffect(listOf(UIApplicationWillResignActiveNotification)) { releaseButtons { true } }
     DisposableEffect(Unit) {
-        val listener: ButtonListener = { device, key, pressed ->
-            if (pressed) heldButtons += device to key else heldButtons -= device to key
-            currentOnButton(device, key, pressed)
-        }
+        val listener: ButtonListener = { device, key, pressed -> currentOnButton(device, key, pressed) }
         buttonListeners += listener
         listenToGamepads()
         onDispose {
@@ -97,6 +95,7 @@ internal actual fun GamepadButtons(onButton: (device: ConnectedShortcutDevice, k
             if (buttonListeners.isEmpty()) {
                 gamepads().forEach { gamepad ->
                     gamepad.shortcutButtons().forEach { (button, _) -> button.pressedChangedHandler = null }
+                    gamepad.extendedGamepad?.leftThumbstick?.valueChangedHandler = null
                 }
             }
         }
@@ -112,9 +111,19 @@ private fun listenToGamepads() = gamepads().forEach { gamepad ->
     gamepad.shortcutButtons().forEach { (button, key) ->
         button.pressedChangedHandler = { _, _, pressed -> buttonListeners.lastOrNull()?.invoke(device, key, pressed) }
     }
+    // Works as arrow keys, like on Android.
+    var direction: String? = null
+    gamepad.extendedGamepad?.leftThumbstick?.valueChangedHandler = { _, x, y ->
+        val previous = direction
+        direction = stickDirection(x, y, previous)
+        if (direction != previous) {
+            previous?.let { buttonListeners.lastOrNull()?.invoke(device, it, false) }
+            direction?.let { buttonListeners.lastOrNull()?.invoke(device, it, true) }
+        }
+    }
 }
 
-/** The same key ids that Android uses for these buttons. The left stick works as arrow keys there too. */
+/** The same key ids that Android uses for these buttons. */
 private fun GCController.shortcutButtons(): List<Pair<GCControllerButtonInput, String>> {
     val pad = extendedGamepad ?: return emptyList()
     return listOfNotNull(
@@ -132,9 +141,5 @@ private fun GCController.shortcutButtons(): List<Pair<GCControllerButtonInput, S
         pad.dpad.down to "down",
         pad.dpad.left to "left",
         pad.dpad.right to "right",
-        pad.leftThumbstick.up to "up",
-        pad.leftThumbstick.down to "down",
-        pad.leftThumbstick.left to "left",
-        pad.leftThumbstick.right to "right",
     )
 }

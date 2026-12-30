@@ -182,6 +182,84 @@ class PlayerShortcutsTest {
     }
 
     @Test
+    fun theCombinationWithMostKeysWinsWhateverElseIsDown() = runTest {
+        val events = mutableListOf<String>()
+        val shortcuts = PlayerShortcuts()
+            .withKey(PlayerShortcutAction.Mute, "button_r1")
+            .withKey(PlayerShortcutAction.PlayPause, "button_a")
+            .withKey(PlayerShortcutAction.Close, "button_l1+button_a")
+            .withKey(PlayerShortcutAction.NextEpisode, "button_l1+button_r1+button_a")
+        val handler = handler(events, shortcuts = shortcuts)
+        listOf("right", "button_l1", "button_r1", "button_a").forEach { handler.onKeyDown(it) }
+        listOf("button_a", "button_r1").forEach { handler.onKeyUp(it) }
+        assertEquals(listOf("tap SeekForward", "tap NextEpisode"), events)
+
+        // The start of the longer combination still works on its own.
+        events.clear()
+        handler.onKeyDown("button_r1")
+        handler.onKeyUp("button_r1")
+        handler.onKeyDown("button_a")
+        assertEquals(listOf("tap Mute", "tap Close"), events)
+    }
+
+    @Test
+    fun aDisabledCombinationDoesNotDoTheActionOfItsFirstKey() = runTest {
+        val events = mutableListOf<String>()
+        val shortcuts = PlayerShortcuts()
+            .withKey(PlayerShortcutAction.Mute, "button_l1")
+            .withKey(PlayerShortcutAction.SeekForward, "button_l1+button_a")
+        val handler = handler(events, shortcuts = shortcuts, isEnabled = { it != PlayerShortcutAction.SeekForward })
+        handler.onKeyDown("button_l1")
+        assertTrue(handler.onKeyDown("button_a"))
+        handler.onKeyUp("button_a")
+        handler.onKeyUp("button_l1")
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun aKeyThatOnlySpeedsUpStartsAtOnce() = runTest {
+        val events = mutableListOf<String>()
+        val key = PlayerShortcutAction.HoldSpeed.keyFor(PlayerShortcutTrigger("button_r1"))
+        assertEquals("hold:button_r1", key)
+        val shortcuts = PlayerShortcuts().withKey(PlayerShortcutAction.HoldSpeed, key)
+        assertEquals(PlayerShortcutAction.HoldSpeed, shortcuts.conflictFor(PlayerShortcutAction.NextEpisode, key))
+        val handler = handler(events, shortcuts = shortcuts)
+        handler.onKeyDown("button_r1")
+        handler.onKeyUp("button_r1")
+        assertEquals(listOf("start HoldSpeed", "end HoldSpeed"), events)
+    }
+
+    @Test
+    fun aKeyThatStartsACombinationStillRepeatsWhenHeld() = runTest {
+        val events = mutableListOf<String>()
+        val handler = handler(events, shortcuts = PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "right+n"))
+        handler.onKeyDown("right")
+        assertTrue(events.isEmpty())
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS + PlayerShortcutKeyHandler.REPEAT_INTERVAL_MS + 1)
+        handler.onKeyDown("n")
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS)
+        handler.onKeyUp("right")
+        assertEquals(List(2) { "tap SeekForward" } + "tap Mute", events)
+    }
+
+    @Test
+    fun aCombinationThatIsOnlyAHoldLeavesTheTapToTheKey() = runTest {
+        val events = mutableListOf<String>()
+        val handler = handler(events, shortcuts = PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "hold:shift+n"))
+        handler.onKeyDown("n", modifiers = setOf("shift"))
+        handler.onKeyUp("n")
+        assertEquals(listOf("tap NextEpisode"), events)
+    }
+
+    @Test
+    fun aStickWorksAsOneArrowKeyAtATime() {
+        assertNull(stickDirection(0.4f, 0f, current = null))
+        assertEquals("right", stickDirection(0.9f, 0.3f, current = null))
+        assertEquals("right", stickDirection(0.4f, 0f, current = "right"))
+        assertEquals("down", stickDirection(-0.2f, -0.8f, current = null))
+    }
+
+    @Test
     fun modifiersOnlyChangeKeysThatHaveACombination() = runTest {
         val events = mutableListOf<String>()
         val shortcuts = PlayerShortcuts()
@@ -200,8 +278,8 @@ class PlayerShortcutsTest {
     @Test
     fun aMissedReleaseDoesNotSwallowTheNextPressOnIos() = runTest {
         val events = mutableListOf<String>()
-        val handler = handler(events, repeatsKeys = true)
-        repeat(2) { handler.onKeyDown("n") }
+        val handler = handler(events)
+        repeat(2) { handler.onKeyDown("n", platformRepeats = false) }
         assertEquals(List(2) { "tap NextEpisode" }, events)
     }
 
@@ -230,8 +308,8 @@ class PlayerShortcutsTest {
     @Test
     fun heldKeysRepeatWhereThePlatformDoesNotRepeatThem() = runTest {
         val events = mutableListOf<String>()
-        val handler = handler(events, repeatsKeys = true)
-        handler.onKeyDown("right")
+        val handler = handler(events)
+        handler.onKeyDown("right", platformRepeats = false)
         advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS + PlayerShortcutKeyHandler.REPEAT_INTERVAL_MS + 1)
         assertEquals(List(3) { "tap SeekForward" }, events)
         handler.onKeyUp("right")
@@ -243,7 +321,6 @@ class PlayerShortcutsTest {
         events: MutableList<String>,
         shortcuts: PlayerShortcuts = PlayerShortcuts(),
         canHold: Boolean = true,
-        repeatsKeys: Boolean = false,
         isEnabled: (PlayerShortcutAction) -> Boolean = { true },
     ) = PlayerShortcutKeyHandler(
         scope = this,
@@ -255,6 +332,5 @@ class PlayerShortcutsTest {
             canHold
         },
         endHold = { events += "end $it" },
-        repeatsKeys = repeatsKeys,
     )
 }

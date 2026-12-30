@@ -19,9 +19,6 @@ internal data class PlayerShortcutTrigger(
 
     val keyLabel: String get() = (heldKeys.sorted() + key).joinToString(" + ", transform = PlayerShortcutKeys::labelOf)
 
-    /** True when [other] needs the keys of this one to be down already. */
-    fun startsOff(other: PlayerShortcutTrigger): Boolean = other.heldKeys.containsAll(heldKeys + key)
-
     companion object {
         private const val HOLD_PREFIX = "hold:"
         private const val SEPARATOR = "+"
@@ -46,8 +43,6 @@ internal class PlayerShortcutKeyHandler(
     /** False when it could not start; the key then only does its tap action. */
     private val startHold: (PlayerShortcutAction) -> Boolean,
     private val endHold: (PlayerShortcutAction) -> Unit,
-    /** Android sends a key again and again while it is held, iOS only once. */
-    private val repeatsKeys: Boolean = isIos,
 ) {
     private class Press {
         var job: Job? = null
@@ -58,55 +53,75 @@ internal class PlayerShortcutKeyHandler(
         var holding: PlayerShortcutAction? = null
     }
 
+    /** In the order in which they went down. */
     private val presses = mutableMapOf<Pair<String?, String>, Press>()
 
-    /** False when the key does nothing here, so the system can use it. */
-    fun onKeyDown(key: String, deviceId: String? = null, modifiers: Set<String> = emptySet()): Boolean {
+    /**
+     * False when the key does nothing here, so the system can use it. [platformRepeats] tells whether more of
+     * these follow while the key is held: Android does that for keys, iOS does not.
+     */
+    fun onKeyDown(
+        key: String,
+        deviceId: String? = null,
+        modifiers: Set<String> = emptySet(),
+        platformRepeats: Boolean = !isIos,
+    ): Boolean {
         presses[deviceId to key]?.let { press ->
-            if (!repeatsKeys) {
+            if (platformRepeats) {
                 press.repeating?.takeIf(isEnabled)?.let { perform(it, deviceId) }
                 return true
             }
-            // iOS does not repeat keys, so it did not report the release.
+            // Not a repeat, so the release was missed.
             presses -= deviceId to key
             stop(press)
         }
         val deviceShortcuts = shortcuts(deviceId)
         val triggers = PlayerShortcutAction.entries.flatMap(deviceShortcuts::keysFor).mapNotNull(PlayerShortcutTrigger::parse)
-        val trigger = findTrigger(key, deviceId, modifiers, triggers) ?: return false
-        val startsCombination = triggers.any(trigger::startsOff)
-        val tapAction = deviceShortcuts.actionFor(trigger.id)
-        val heldAction = deviceShortcuts.actionFor(trigger.copy(isHold = true).id)
+        val systemModifiers = modifiers - PlayerShortcutKeys.SHIFT
+        val downKeys = presses.keys.filter { it.first == deviceId }.map { it.second } + modifiers
+        // The shortcut with most of the keys that are down comes first. One without Ctrl, Alt or Cmd does not work together
+        // with them: those combinations belong to the system.
+        val matches = triggers
+            .filter { it.key == key && downKeys.containsAll(it.heldKeys) && it.heldKeys.containsAll(systemModifiers) }
+            .map { it.copy(isHold = false) }
+            .sortedWith(compareBy({ -it.heldKeys.size }, { -(it.heldKeys.maxOfOrNull(downKeys::indexOf) ?: -1) }))
+        val startsCombination = triggers.any { key in it.heldKeys && it.heldKeys.containsAll(systemModifiers) }
+        val trigger = matches.firstOrNull()
+        if (trigger == null && !startsCombination) return false
+        // A combination that is only a hold leaves the tap to a shorter one.
+        val tapAction = matches.firstNotNullOfOrNull { deviceShortcuts.actionFor(it.id) }
         val tap = tapAction?.takeIf(isEnabled)
-        val held = heldAction?.takeIf(isEnabled)
-        if (tap == null && held == null && !startsCombination) {
-            // Android turns an unused gamepad button into another key, such as B into Back.
-            return PlayerShortcutKeys.isGamepadButton(key)
-        }
-
-        trigger.heldKeys.forEach { heldKey ->
+        val held = trigger?.let { deviceShortcuts.actionFor(it.copy(isHold = true).id) }?.takeIf(isEnabled)
+        trigger?.heldKeys?.forEach { heldKey ->
             presses[deviceId to heldKey]?.let {
                 it.job?.cancel()
                 it.onRelease = null
             }
         }
+        if (tap == null && held == null && !startsCombination) {
+            // Android turns an unused gamepad button into another key, such as B into Back.
+            return PlayerShortcutKeys.isGamepadButton(key)
+        }
+
         val press = Press()
         presses[deviceId to key] = press
         when {
+            held?.whileHeld == true && tapAction == null && !startsCombination -> press.hold(held)
             held != null -> press.holdAfterDelay(held, deviceId)
-            tap?.whileHeld == true -> if (startsCombination) press.holdAfterDelay(tap, deviceId) else press.hold(tap)
+            // Has to wait for a combination, but can still repeat once it is held.
+            tap?.repeats == true && startsCombination -> press.holdAfterDelay(tap, deviceId)
             tap != null && !startsCombination -> {
                 perform(tap, deviceId)
                 if (tap.repeats) {
                     press.repeating = tap
-                    if (repeatsKeys) press.job = scope.launch {
+                    if (!platformRepeats) press.job = scope.launch {
                         delay(HOLD_DELAY_MS)
                         repeatAction(tap, deviceId)
                     }
                 }
             }
         }
-        if (held != null || startsCombination) press.onRelease = tap?.takeUnless { it.whileHeld }
+        if (held != null || startsCombination) press.onRelease = tap
         return true
     }
 
@@ -117,33 +132,13 @@ internal class PlayerShortcutKeyHandler(
         return true
     }
 
-    /** Ends every press, for when the player will not hear the key being released. */
+    fun isDown(key: String, deviceId: String?): Boolean = deviceId to key in presses
+
+    /** Ends every press without its tap action, for when the player will not hear the key being released. */
     fun release() {
         val open = presses.values.toList()
         presses.clear()
         open.forEach(::stop)
-    }
-
-    /**
-     * The shortcut with most of the keys that are down. Without one for a combination the key works on its own,
-     * except with Ctrl, Alt or Cmd: those combinations belong to the system.
-     */
-    private fun findTrigger(
-        key: String,
-        deviceId: String?,
-        modifiers: Set<String>,
-        triggers: List<PlayerShortcutTrigger>,
-    ): PlayerShortcutTrigger? {
-        val heldKeys = presses.keys.filter { it.first == deviceId }.map { it.second }.asReversed()
-        val combinations = buildList {
-            add(heldKeys.toSet() + modifiers)
-            heldKeys.forEach { add(modifiers + it) }
-            add(modifiers)
-            if ((modifiers - PlayerShortcutKeys.SHIFT).isEmpty()) add(emptySet())
-        }
-        return combinations.map { PlayerShortcutTrigger(key, it) }.firstOrNull { candidate ->
-            triggers.any { it.copy(isHold = false) == candidate || candidate.startsOff(it) }
-        }
     }
 
     private fun Press.holdAfterDelay(action: PlayerShortcutAction, deviceId: String?) {

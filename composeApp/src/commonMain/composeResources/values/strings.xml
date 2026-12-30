@@ -2719,6 +2719,7 @@
     <string name="player_shortcut_profile_universal">Universal</string>
     <string name="player_shortcut_profile_universal_description">Every device uses this profile unless it has its own.</string>
     <string name="player_shortcut_profile_description">Used by the devices you link to it. Actions you don’t change here use the universal keys.</string>
+    <string name="player_shortcut_profile_full_description">Used by the devices you link to it. It has its own keys for every action, so changes to the universal ones don’t affect it.</string>
     <string name="player_shortcut_profile_add">Add profile</string>
     <string name="player_shortcut_profile_copy">Copy profile</string>
     <string name="player_shortcut_profile_copy_name">%1$s copy</string>
