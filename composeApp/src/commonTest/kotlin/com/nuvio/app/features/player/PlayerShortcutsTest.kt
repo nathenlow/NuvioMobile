@@ -82,7 +82,7 @@ class PlayerShortcutsTest {
         handler.onKeyDown("space")
         advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS)
         runCurrent()
-        handler.onKeyDown("space")
+        handler.onKeyDown("space", platformRepeats = true)
         assertEquals(listOf("start HoldSpeed"), events)
         handler.onKeyUp("space")
         assertEquals(listOf("start HoldSpeed", "end HoldSpeed"), events)
@@ -92,8 +92,8 @@ class PlayerShortcutsTest {
     fun onlyRepeatingActionsRepeat() = runTest {
         val events = mutableListOf<String>()
         val handler = handler(events)
-        repeat(3) { handler.onKeyDown("right") }
-        repeat(3) { handler.onKeyDown("n") }
+        repeat(3) { handler.onKeyDown("right", platformRepeats = true) }
+        repeat(3) { handler.onKeyDown("n", platformRepeats = true) }
         assertEquals(List(3) { "tap SeekForward" } + "tap NextEpisode", events)
     }
 
@@ -190,7 +190,7 @@ class PlayerShortcutsTest {
             .withKey(PlayerShortcutAction.Close, "button_l1+button_a")
             .withKey(PlayerShortcutAction.NextEpisode, "button_l1+button_r1+button_a")
         val handler = handler(events, shortcuts = shortcuts)
-        listOf("right", "button_l1", "button_r1", "button_a").forEach { handler.onKeyDown(it) }
+        listOf("right", "button_l1", "button_r1", "button_a").forEach { handler.onKeyDown(it, platformRepeats = true) }
         listOf("button_a", "button_r1").forEach { handler.onKeyUp(it) }
         assertEquals(listOf("tap SeekForward", "tap NextEpisode"), events)
 
