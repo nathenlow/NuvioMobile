@@ -46,7 +46,7 @@ internal class PlayerShortcutKeyHandler(
 ) {
     private class Press {
         var job: Job? = null
-        /** Done again each time the platform repeats the key. */
+        /** Done again when the platform repeats the key, but not while [job] is still waiting. */
         var repeating: PlayerShortcutAction? = null
         /** Done when the key is released, unless it was held or used for a combination. */
         var onRelease: PlayerShortcutAction? = null
@@ -68,7 +68,7 @@ internal class PlayerShortcutKeyHandler(
     ): Boolean {
         presses[deviceId to key]?.let { press ->
             if (platformRepeats) {
-                press.repeating?.takeIf(isEnabled)?.let { perform(it, deviceId) }
+                press.repeat(deviceId)
                 return true
             }
             // Not a repeat, so the release was missed.
@@ -109,14 +109,14 @@ internal class PlayerShortcutKeyHandler(
             held?.whileHeld == true && tapAction == null && !startsCombination -> press.hold(held)
             held != null -> press.holdAfterDelay(held, deviceId)
             // Has to wait for a combination, but can still repeat once it is held.
-            tap?.repeats == true && startsCombination -> press.holdAfterDelay(tap, deviceId)
+            tap?.repeatIntervalMs != null && startsCombination -> press.holdAfterDelay(tap, deviceId)
             tap != null && !startsCombination -> {
                 perform(tap, deviceId)
-                if (tap.repeats) {
-                    press.repeating = tap
-                    if (!platformRepeats) press.job = scope.launch {
+                tap.repeatIntervalMs?.let { interval ->
+                    if (platformRepeats) press.repeating = tap
+                    else press.job = scope.launch {
                         delay(HOLD_DELAY_MS)
-                        repeatAction(tap, deviceId)
+                        repeatAction(tap, interval, deviceId)
                     }
                 }
             }
@@ -141,6 +141,14 @@ internal class PlayerShortcutKeyHandler(
         open.forEach(::stop)
     }
 
+    /** The platform may repeat keys much faster than the action should be done. */
+    private fun Press.repeat(deviceId: String?) {
+        val action = repeating?.takeIf(isEnabled) ?: return
+        if (job?.isActive == true) return
+        perform(action, deviceId)
+        job = scope.launch { delay(action.repeatIntervalMs ?: 0L) }
+    }
+
     private fun Press.holdAfterDelay(action: PlayerShortcutAction, deviceId: String?) {
         job = scope.launch {
             delay(HOLD_DELAY_MS)
@@ -150,9 +158,9 @@ internal class PlayerShortcutKeyHandler(
                 else -> {
                     onRelease = null
                     perform(action, deviceId)
-                    if (action.repeats) {
-                        delay(REPEAT_INTERVAL_MS)
-                        repeatAction(action, deviceId)
+                    action.repeatIntervalMs?.let { interval ->
+                        delay(interval)
+                        repeatAction(action, interval, deviceId)
                     }
                 }
             }
@@ -165,10 +173,10 @@ internal class PlayerShortcutKeyHandler(
         onRelease = null
     }
 
-    private suspend fun repeatAction(action: PlayerShortcutAction, deviceId: String?) {
+    private suspend fun repeatAction(action: PlayerShortcutAction, intervalMs: Long, deviceId: String?) {
         while (true) {
             if (isEnabled(action)) perform(action, deviceId)
-            delay(REPEAT_INTERVAL_MS)
+            delay(intervalMs)
         }
     }
 
@@ -179,7 +187,6 @@ internal class PlayerShortcutKeyHandler(
 
     companion object {
         const val HOLD_DELAY_MS = 400L
-        const val REPEAT_INTERVAL_MS = 150L
     }
 }
 

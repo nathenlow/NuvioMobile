@@ -11,6 +11,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+private val SEEK_INTERVAL_MS = checkNotNull(PlayerShortcutAction.SeekForward.repeatIntervalMs)
+
 class PlayerShortcutsTest {
     @Test
     fun defaultKeysAreKnownAndDoNotClash() {
@@ -92,9 +94,35 @@ class PlayerShortcutsTest {
     fun onlyRepeatingActionsRepeat() = runTest {
         val events = mutableListOf<String>()
         val handler = handler(events)
-        repeat(3) { handler.onKeyDown("right", platformRepeats = true) }
-        repeat(3) { handler.onKeyDown("n", platformRepeats = true) }
+        for (key in listOf("right", "n")) {
+            repeat(3) {
+                handler.onKeyDown(key, platformRepeats = true)
+                advanceTimeBy(SEEK_INTERVAL_MS + 1)
+            }
+        }
         assertEquals(List(3) { "tap SeekForward" } + "tap NextEpisode", events)
+    }
+
+    @Test
+    fun fastRepeatsOfThePlatformAreSlowedDown() = runTest {
+        val events = mutableListOf<String>()
+        val handler = handler(events)
+        handler.onKeyDown("right", platformRepeats = true)
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS)
+        // Android repeats a key every 50 ms.
+        repeat(20) {
+            handler.onKeyDown("right", platformRepeats = true)
+            advanceTimeBy(50)
+        }
+        assertTrue(events.size in 4..5, "${events.size} seeks")
+
+        // Quick presses are not repeats.
+        events.clear()
+        repeat(3) {
+            handler.onKeyUp("right")
+            handler.onKeyDown("right", platformRepeats = true)
+        }
+        assertEquals(List(3) { "tap SeekForward" }, events)
     }
 
     @Test
@@ -235,7 +263,7 @@ class PlayerShortcutsTest {
         val handler = handler(events, shortcuts = PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "right+n"))
         handler.onKeyDown("right")
         assertTrue(events.isEmpty())
-        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS + PlayerShortcutKeyHandler.REPEAT_INTERVAL_MS + 1)
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS + SEEK_INTERVAL_MS + 1)
         handler.onKeyDown("n")
         advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS)
         handler.onKeyUp("right")
@@ -310,7 +338,7 @@ class PlayerShortcutsTest {
         val events = mutableListOf<String>()
         val handler = handler(events)
         handler.onKeyDown("right", platformRepeats = false)
-        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS + PlayerShortcutKeyHandler.REPEAT_INTERVAL_MS + 1)
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS + SEEK_INTERVAL_MS + 1)
         assertEquals(List(3) { "tap SeekForward" }, events)
         handler.onKeyUp("right")
         advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS * 2)

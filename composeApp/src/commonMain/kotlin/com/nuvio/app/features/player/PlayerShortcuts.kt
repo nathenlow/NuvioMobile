@@ -9,20 +9,20 @@ enum class PlayerShortcutAction(
     val id: String,
     val labelRes: StringResource,
     val defaultKeys: List<String>,
-    /** Repeats while the key is held down. */
-    val repeats: Boolean = false,
+    /** How often it is done again while the key is held down. Null when it is not. */
+    val repeatIntervalMs: Long? = null,
     /** Lasts for as long as the key is held down, so its keys are always holds. */
     val whileHeld: Boolean = false,
 ) {
     PlayPause("play_pause", Res.string.player_shortcut_play_pause, listOf("space")),
     HoldSpeed("hold_speed", Res.string.player_shortcut_hold_speed, listOf("hold:space"), whileHeld = true),
-    SeekBack("seek_back", Res.string.compose_player_seek_back_10, listOf("left"), repeats = true),
-    SeekForward("seek_forward", Res.string.compose_player_seek_forward_10, listOf("right"), repeats = true),
+    SeekBack("seek_back", Res.string.compose_player_seek_back_10, listOf("left"), repeatIntervalMs = 300L),
+    SeekForward("seek_forward", Res.string.compose_player_seek_forward_10, listOf("right"), repeatIntervalMs = 300L),
     NextEpisode("next_episode", Res.string.player_shortcut_next_episode, listOf("n")),
     SkipSegment("skip_segment", Res.string.player_shortcut_skip_segment, listOf("i")),
     PlaybackSpeed("playback_speed", Res.string.player_shortcut_playback_speed, listOf("s")),
-    VolumeUp("volume_up", Res.string.player_shortcut_volume_up, listOf("up"), repeats = true),
-    VolumeDown("volume_down", Res.string.player_shortcut_volume_down, listOf("down"), repeats = true),
+    VolumeUp("volume_up", Res.string.player_shortcut_volume_up, listOf("up"), repeatIntervalMs = 150L),
+    VolumeDown("volume_down", Res.string.player_shortcut_volume_down, listOf("down"), repeatIntervalMs = 150L),
     Mute("mute", Res.string.player_shortcut_mute, listOf("m")),
     ToggleSubtitles("toggle_subtitles", Res.string.player_shortcut_toggle_subtitles, listOf("c")),
     SubtitleMenu("subtitle_menu", Res.string.player_shortcut_subtitle_menu, listOf("v")),
