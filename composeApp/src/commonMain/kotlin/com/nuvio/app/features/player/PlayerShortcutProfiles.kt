@@ -38,7 +38,21 @@ data class PlayerShortcutSetup(
     fun shortcutsOf(profileId: String?): PlayerShortcuts =
         profile(profileId)?.let { PlayerShortcuts(it.keys, base = universal) } ?: universal
 
-    fun shortcutsFor(deviceId: String?): PlayerShortcuts = shortcutsOf(device(deviceId)?.activeProfileId)
+    /**
+     * The shortcuts of the active profile. The keys that switch profile in the other profiles of the device work
+     * too, unless the active one uses them: otherwise a device could not leave a profile without such a key.
+     */
+    fun shortcutsFor(deviceId: String?): PlayerShortcuts {
+        val device = device(deviceId) ?: return universal
+        val active = shortcutsOf(device.activeProfileId)
+        val switch = PlayerShortcutAction.SwitchProfile
+        val otherSwitchKeys = device.profileIds
+            .filter { it != device.activeProfileId && profile(it) != null }
+            .flatMap { shortcutsOf(it).keysFor(switch) }
+            .filter { active.tapActionFor(it) == null && active.heldActionFor(it) == null }
+        if (otherSwitchKeys.isEmpty()) return active
+        return active.copy(changed = active.changed + (switch to (active.keysFor(switch) + otherSwitchKeys).distinct()))
+    }
 
     fun withShortcuts(profileId: String?, shortcuts: PlayerShortcuts): PlayerShortcutSetup =
         if (profile(profileId) == null) {

@@ -63,6 +63,19 @@ class PlayerShortcutSetupTest {
     }
 
     @Test
+    fun aSwitchButtonOfOneProfileAlsoLeadsBackToIt() {
+        val switch = PlayerShortcutAction.SwitchProfile
+        val linked = setup
+            .withShortcuts("films", setup.shortcutsOf("films").withKey(switch, "button_x").withKey(switch, "n"))
+            .activate("pad", "films")
+        val universal = linked.switchProfile("pad")!!
+        assertNull(universal.activeOf("pad"))
+        assertEquals(switch, universal.shortcutsFor("pad").tapActionFor("button_x"))
+        assertEquals(PlayerShortcutAction.NextEpisode, universal.shortcutsFor("pad").tapActionFor("n"))
+        assertNull(universal.shortcutsFor("remote").tapActionFor("button_x"))
+    }
+
+    @Test
     fun seenDevicesKeepTheirLinks() {
         val linked = setup.activate("pad", "films")
         assertEquals(linked, linked.withSeenDevices(listOf(ConnectedShortcutDevice("pad", "Pad"))))
