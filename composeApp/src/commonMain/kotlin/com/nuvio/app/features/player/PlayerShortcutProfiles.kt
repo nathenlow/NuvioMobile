@@ -58,7 +58,7 @@ data class PlayerShortcutSetup(
         val otherSwitchKeys = (device.profileIds.filter { profile(it) != null } + null)
             .filter { it != activeId }
             .flatMap { shortcutsOf(it).keysFor(switch) }
-            .filter { active.tapActionFor(it) == null && active.heldActionFor(it) == null }
+            .filter { active.actionFor(it) == null }
         if (otherSwitchKeys.isEmpty()) return active
         return active.copy(changed = active.changed + (switch to (active.keysFor(switch) + otherSwitchKeys).distinct()))
     }

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
 import com.nuvio.app.core.ui.NuvioTheme
 import com.nuvio.app.features.player.ConnectedShortcutDevice
 import com.nuvio.app.features.player.PlayerSettingsRepository
@@ -89,6 +90,20 @@ class PlaybackShortcutSettingsTest {
     }
 
     @Test
+    fun holdsAndCombinationsCanBeAdded() {
+        showPage()
+        compose.onNodeWithText("Next episode").performScrollTo().performClick()
+        compose.onNode(isFocused() and hasAnyAncestor(isDialog())).performKeyInput {
+            pressKey(Key.ButtonB, 1_000L)
+            withKeyDown(Key.ButtonL1) { pressKey(Key.ButtonA) }
+            withKeyDown(Key.ShiftLeft) { pressKey(Key.X) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("N, Hold Button B, Button L1 + Button A, Shift + X").assertIsDisplayed()
+    }
+
+    @Test
     fun theKeyDialogCanBeLeftWithTheKeyboard() {
         showPage()
         compose.onNodeWithText("Next episode").performScrollTo().performClick()
@@ -118,8 +133,8 @@ class PlaybackShortcutSettingsTest {
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Connected · Films").assertIsDisplayed()
         compose.onNodeWithText("Linked to: Pad").assertIsDisplayed()
-        assertEquals(PlayerShortcutAction.NextEpisode, saved().shortcutsFor("pad").tapActionFor("button_a"))
-        assertEquals(null, saved().shortcutsFor("other").tapActionFor("button_a"))
+        assertEquals(PlayerShortcutAction.NextEpisode, saved().shortcutsFor("pad").actionFor("button_a"))
+        assertEquals(null, saved().shortcutsFor("other").actionFor("button_a"))
     }
 
     private var devices = emptyList<ConnectedShortcutDevice>()

@@ -20,20 +20,20 @@ class PlayerShortcutSetupTest {
         val changed = setup
             .withShortcuts(null, PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "x"))
             .activate("pad", "films")
-        assertEquals(PlayerShortcutAction.Mute, changed.shortcutsFor("remote").tapActionFor("x"))
-        assertEquals(PlayerShortcutAction.Mute, changed.shortcutsFor(null).tapActionFor("x"))
-        assertEquals(PlayerShortcutAction.Mute, changed.shortcutsFor("pad").tapActionFor("x"))
-        assertEquals(PlayerShortcutAction.PlayPause, changed.shortcutsFor("pad").tapActionFor("button_a"))
-        assertNull(changed.shortcutsFor("remote").tapActionFor("button_a"))
+        assertEquals(PlayerShortcutAction.Mute, changed.shortcutsFor("remote").actionFor("x"))
+        assertEquals(PlayerShortcutAction.Mute, changed.shortcutsFor(null).actionFor("x"))
+        assertEquals(PlayerShortcutAction.Mute, changed.shortcutsFor("pad").actionFor("x"))
+        assertEquals(PlayerShortcutAction.PlayPause, changed.shortcutsFor("pad").actionFor("button_a"))
+        assertNull(changed.shortcutsFor("remote").actionFor("button_a"))
     }
 
     @Test
     fun aProfileKeyWinsOverTheUniversalOneAndGivesItBack() {
         val muteOnN = setup.shortcutsOf("films").withKey(PlayerShortcutAction.Mute, "n")
         val changed = setup.withShortcuts("films", muteOnN).activate("pad", "films")
-        assertEquals(PlayerShortcutAction.Mute, changed.shortcutsFor("pad").tapActionFor("n"))
-        assertEquals(PlayerShortcutAction.NextEpisode, changed.shortcutsFor("remote").tapActionFor("n"))
-        assertEquals(PlayerShortcutAction.NextEpisode, muteOnN.withoutKey(PlayerShortcutAction.Mute, "n").tapActionFor("n"))
+        assertEquals(PlayerShortcutAction.Mute, changed.shortcutsFor("pad").actionFor("n"))
+        assertEquals(PlayerShortcutAction.NextEpisode, changed.shortcutsFor("remote").actionFor("n"))
+        assertEquals(PlayerShortcutAction.NextEpisode, muteOnN.withoutKey(PlayerShortcutAction.Mute, "n").actionFor("n"))
     }
 
     @Test
@@ -71,9 +71,9 @@ class PlayerShortcutSetupTest {
             .activate("pad", "films")
         val universal = linked.switchProfile("pad")!!
         assertNull(universal.activeOf("pad"))
-        assertEquals(switch, universal.shortcutsFor("pad").tapActionFor("button_x"))
-        assertEquals(PlayerShortcutAction.NextEpisode, universal.shortcutsFor("pad").tapActionFor("n"))
-        assertNull(universal.shortcutsFor("remote").tapActionFor("button_x"))
+        assertEquals(switch, universal.shortcutsFor("pad").actionFor("button_x"))
+        assertEquals(PlayerShortcutAction.NextEpisode, universal.shortcutsFor("pad").actionFor("n"))
+        assertNull(universal.shortcutsFor("remote").actionFor("button_x"))
     }
 
     @Test
@@ -82,7 +82,7 @@ class PlayerShortcutSetupTest {
         val linked = setup
             .withShortcuts("films", setup.shortcutsOf("films").withoutKey(switch, "p"))
             .activate("pad", "films")
-        assertEquals(switch, linked.shortcutsFor("pad").tapActionFor("p"))
+        assertEquals(switch, linked.shortcutsFor("pad").actionFor("p"))
     }
 
     @Test
@@ -102,7 +102,7 @@ class PlayerShortcutSetupTest {
     fun aProfileDeletedOnAnotherPhoneMakesWayForAnotherOne() {
         val synced = setup.activate("pad", "series").activate("pad", "films").copy(profiles = listOf(series))
         assertEquals("series", synced.activeProfile(synced.device("pad")!!)?.id)
-        assertEquals(PlayerShortcutAction.NextEpisode, synced.shortcutsFor("pad").tapActionFor("button_a"))
+        assertEquals(PlayerShortcutAction.NextEpisode, synced.shortcutsFor("pad").actionFor("button_a"))
         // Keys for it must not end up in the universal profile.
         assertEquals(synced, synced.withShortcuts("films", PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "x")))
     }

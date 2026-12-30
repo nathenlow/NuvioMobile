@@ -2738,7 +2738,8 @@
     <string name="player_shortcut_device_forget">Forget device</string>
     <string name="player_shortcut_close">Close player</string>
     <string name="player_shortcut_not_set">Not set</string>
-    <string name="player_shortcut_press_key">Press a key or button on any device to add it. Tab goes to the buttons below.</string>
+    <string name="player_shortcut_press_key">Press or hold a key or button on any device to add it. For a combination, hold one and press another. Tab goes to the buttons below.</string>
+    <string name="player_shortcut_hold">Hold %1$s</string>
     <string name="player_shortcut_remove_key">Remove %1$s</string>
     <string name="player_shortcut_taken_from">%1$s no longer controls “%2$s”.</string>
     <string name="player_shortcut_reset_all">Reset all shortcuts</string>

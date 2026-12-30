@@ -9,9 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -67,15 +64,12 @@ internal fun PlayerScreenRuntime.playerShortcutKeys(): Modifier {
 private val PlayerScreenRuntime.isPlayerDialogOpen: Boolean
     get() = showSubmitIntroModal || showSwitchEngineConfirm || pendingP2pSwitch != null
 
-/** Combinations belong to the system. */
-internal val KeyEvent.isCombination: Boolean get() = isCtrlPressed || isAltPressed || isMetaPressed
-
 internal fun PlayerShortcutKeyHandler.onKeyEvent(event: KeyEvent): Boolean {
     if (event.repeatsGamepadButton()) return true
     val key = PlayerShortcutKeys.idOf(event.key) ?: return false
     val deviceId = event.shortcutDevice()?.id
     return when (event.type) {
-        KeyEventType.KeyDown -> !event.isCombination && onKeyDown(key, deviceId)
+        KeyEventType.KeyDown -> onKeyDown(key, deviceId, PlayerShortcutKeys.modifiersOf(event))
         KeyEventType.KeyUp -> onKeyUp(key, deviceId)
         else -> false
     }

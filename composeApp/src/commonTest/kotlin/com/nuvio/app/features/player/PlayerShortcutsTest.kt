@@ -14,11 +14,9 @@ import kotlin.test.assertTrue
 class PlayerShortcutsTest {
     @Test
     fun defaultKeysAreKnownAndDoNotClash() {
-        for (whileHeld in listOf(true, false)) {
-            val keys = PlayerShortcutAction.entries.filter { it.whileHeld == whileHeld }.flatMap { it.defaultKeys }
-            assertEquals(keys.distinct(), keys)
-            assertTrue(keys.all(PlayerShortcutKeys::isKnownId))
-        }
+        val keys = PlayerShortcutAction.entries.flatMap { it.defaultKeys }
+        assertEquals(keys.distinct(), keys)
+        assertEquals(keys, keys.map { PlayerShortcutTrigger.parse(it)?.id })
         assertEquals(PlayerShortcutAction.entries.size, PlayerShortcutAction.entries.distinctBy { it.id }.size)
     }
 
@@ -27,19 +25,19 @@ class PlayerShortcutsTest {
         val shortcuts = PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "n")
         assertEquals(listOf("m", "n"), shortcuts.keysFor(PlayerShortcutAction.Mute))
         assertEquals(emptyList(), shortcuts.keysFor(PlayerShortcutAction.NextEpisode))
-        assertEquals(PlayerShortcutAction.Mute, shortcuts.tapActionFor("n"))
+        assertEquals(PlayerShortcutAction.Mute, shortcuts.actionFor("n"))
 
         val reset = shortcuts.withInherited(PlayerShortcutAction.NextEpisode)
-        assertEquals(PlayerShortcutAction.NextEpisode, reset.tapActionFor("n"))
+        assertEquals(PlayerShortcutAction.NextEpisode, reset.actionFor("n"))
         assertEquals(PlayerShortcuts(), reset)
     }
 
     @Test
-    fun tapAndHoldActionsShareAKey() {
+    fun aTapAndAHoldOfAKeyAreDifferent() {
         val shortcuts = PlayerShortcuts()
-        assertEquals(PlayerShortcutAction.PlayPause, shortcuts.tapActionFor("space"))
-        assertEquals(PlayerShortcutAction.HoldSpeed, shortcuts.heldActionFor("space"))
-        assertNull(shortcuts.conflictFor(PlayerShortcutAction.HoldSpeed, "right"))
+        assertEquals(PlayerShortcutAction.PlayPause, shortcuts.actionFor("space"))
+        assertEquals(PlayerShortcutAction.HoldSpeed, shortcuts.actionFor("hold:space"))
+        assertNull(shortcuts.conflictFor(PlayerShortcutAction.Mute, "hold:right"))
         assertEquals(PlayerShortcutAction.SeekForward, shortcuts.conflictFor(PlayerShortcutAction.Mute, "right"))
     }
 
@@ -47,18 +45,19 @@ class PlayerShortcutsTest {
     fun savedShortcutsSurviveARoundTripAndIgnoreWhatIsUnknown() {
         val shortcuts = PlayerShortcuts()
             .withKey(PlayerShortcutAction.NextEpisode, "num6")
+            .withKey(PlayerShortcutAction.Mute, "hold:button_l1+shift+button_a")
             .withoutKey(PlayerShortcutAction.Close, "escape")
         assertEquals(shortcuts, PlayerShortcuts.decode(shortcuts.encode()))
         assertEquals("", PlayerShortcuts().encode())
         assertEquals(PlayerShortcuts(), PlayerShortcuts.decode("not json"))
-        val fromNewerVersion = PlayerShortcuts.decode("""{"dance":["d"],"mute":["x","warp"]}""")
+        val fromNewerVersion = PlayerShortcuts.decode("""{"dance":["d"],"mute":["x","warp","warp+x","x+shift"]}""")
         assertEquals(listOf("x"), fromNewerVersion.keysFor(PlayerShortcutAction.Mute))
     }
 
     @Test
     fun aSavedKeyWinsOverALaterDefault() {
         val shortcuts = PlayerShortcuts.decode("""{"mute":["n"]}""")
-        assertEquals(PlayerShortcutAction.Mute, shortcuts.tapActionFor("n"))
+        assertEquals(PlayerShortcutAction.Mute, shortcuts.actionFor("n"))
         assertEquals(emptyList(), shortcuts.keysFor(PlayerShortcutAction.NextEpisode))
     }
 
@@ -136,6 +135,94 @@ class PlayerShortcutsTest {
         advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS * 2)
         handler.onKeyUp("space")
         assertEquals(listOf("tap PlayPause"), events)
+    }
+
+    @Test
+    fun anyActionCanHaveAHold() = runTest {
+        val events = mutableListOf<String>()
+        val shortcuts = PlayerShortcuts()
+            .withKey(PlayerShortcutAction.PlayPause, "button_b")
+            .withKey(PlayerShortcutAction.NextEpisode, "hold:button_b")
+        val handler = handler(events, shortcuts = shortcuts)
+        handler.onKeyDown("button_b")
+        handler.onKeyUp("button_b")
+        assertEquals(listOf("tap PlayPause"), events)
+        events.clear()
+        handler.onKeyDown("button_b")
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS * 3)
+        handler.onKeyUp("button_b")
+        assertEquals(listOf("tap NextEpisode"), events)
+    }
+
+    @Test
+    fun combinationsWinOverTheirSeparateKeys() = runTest {
+        val events = mutableListOf<String>()
+        val shortcuts = PlayerShortcuts()
+            .withKey(PlayerShortcutAction.PlayPause, "button_a")
+            .withKey(PlayerShortcutAction.Mute, "button_l1")
+            .withKey(PlayerShortcutAction.NextEpisode, "button_l1+button_a")
+        val handler = handler(events, shortcuts = shortcuts)
+        handler.onKeyDown("button_l1")
+        assertTrue(events.isEmpty())
+        repeat(2) {
+            handler.onKeyDown("button_a")
+            handler.onKeyUp("button_a")
+        }
+        handler.onKeyUp("button_l1")
+        assertEquals(List(2) { "tap NextEpisode" }, events)
+
+        events.clear()
+        handler.onKeyDown("button_l1")
+        handler.onKeyUp("button_l1")
+        handler.onKeyDown("button_a")
+        // On another device it is not a combination.
+        handler.onKeyDown("button_l1", "other")
+        handler.onKeyUp("button_l1", "other")
+        assertEquals(listOf("tap Mute", "tap PlayPause", "tap Mute"), events)
+    }
+
+    @Test
+    fun modifiersOnlyChangeKeysThatHaveACombination() = runTest {
+        val events = mutableListOf<String>()
+        val shortcuts = PlayerShortcuts()
+            .withKey(PlayerShortcutAction.Mute, "shift+n")
+            .withKey(PlayerShortcutAction.Close, "ctrl+q")
+        val handler = handler(events, shortcuts = shortcuts)
+        fun press(key: String, vararg modifiers: String) =
+            handler.onKeyDown(key, modifiers = modifiers.toSet()).also { handler.onKeyUp(key) }
+        assertTrue(press("n", "shift"))
+        assertTrue(press("s", "shift"))
+        assertTrue(press("q", "ctrl"))
+        assertFalse(press("n", "ctrl"))
+        assertEquals(listOf("tap Mute", "tap PlaybackSpeed", "tap Close"), events)
+    }
+
+    @Test
+    fun aMissedReleaseDoesNotSwallowTheNextPressOnIos() = runTest {
+        val events = mutableListOf<String>()
+        val handler = handler(events, repeatsKeys = true)
+        repeat(2) { handler.onKeyDown("n") }
+        assertEquals(List(2) { "tap NextEpisode" }, events)
+    }
+
+    @Test
+    fun tapsHoldsAndCombinationsAreRecorded() = runTest {
+        val recorded = mutableListOf<String>()
+        val recorder = PlayerShortcutRecorder(this) { recorded += it.id }
+        recorder.onKeyDown("n", null)
+        recorder.onKeyUp("n", null)
+        recorder.onKeyDown("button_b", "pad")
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS + 1)
+        recorder.onKeyDown("button_b", "pad")
+        recorder.onKeyUp("button_b", "pad")
+        recorder.onKeyDown("button_l1", "pad")
+        recorder.onKeyDown("button_a", "pad")
+        recorder.onKeyUp("button_a", "pad")
+        recorder.onKeyUp("button_l1", "pad")
+        recorder.onKeyDown("n", null, setOf("shift"))
+        recorder.onKeyUp("n", null)
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS * 2)
+        assertEquals(listOf("n", "hold:button_b", "button_l1+button_a", "shift+n"), recorded)
     }
 
     @Test

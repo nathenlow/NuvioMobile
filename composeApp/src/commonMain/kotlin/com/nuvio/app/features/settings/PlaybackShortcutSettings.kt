@@ -21,6 +21,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,9 +48,10 @@ import com.nuvio.app.features.player.PlayerShortcutAction
 import com.nuvio.app.features.player.PlayerShortcutDevice
 import com.nuvio.app.features.player.PlayerShortcutKeys
 import com.nuvio.app.features.player.PlayerShortcutProfile
+import com.nuvio.app.features.player.PlayerShortcutRecorder
 import com.nuvio.app.features.player.PlayerShortcutSetup
+import com.nuvio.app.features.player.PlayerShortcutTrigger
 import com.nuvio.app.features.player.PlayerShortcuts
-import com.nuvio.app.features.player.isCombination
 import com.nuvio.app.features.player.keepsKeyboardFocus
 import com.nuvio.app.features.player.rememberConnectedShortcutDevices
 import com.nuvio.app.features.player.repeatsGamepadButton
@@ -103,7 +106,8 @@ internal fun PlaybackShortcutSettings(
             SettingsGroup(isTablet = isTablet) {
                 PlayerShortcutAction.entries.forEach { action ->
                     val keys = shortcuts.keysFor(action)
-                        .joinToString(", ", transform = PlayerShortcutKeys::labelOf)
+                        .map { shortcutLabel(it) }
+                        .joinToString(", ")
                         .ifEmpty { stringResource(Res.string.player_shortcut_not_set) }
                     SettingsNavigationRow(
                         title = stringResource(action.labelRes),
@@ -393,6 +397,12 @@ private fun ProfileNameDialog(name: String, onSave: (String) -> Unit, onDismiss:
 }
 
 @Composable
+private fun shortcutLabel(id: String): String {
+    val trigger = PlayerShortcutTrigger.parse(id) ?: return id
+    return if (trigger.isHold) stringResource(Res.string.player_shortcut_hold, trigger.keyLabel) else trigger.keyLabel
+}
+
+@Composable
 private fun ShortcutDialog(
     action: PlayerShortcutAction,
     shortcuts: PlayerShortcuts,
@@ -407,7 +417,12 @@ private fun ShortcutDialog(
         takenFrom = latest.conflictFor(action, key)?.let { key to it }
         latest.withKey(action, key)
     }
-    GamepadButtons { _, key, pressed -> if (pressed) addKey(key) }
+    val scope = rememberCoroutineScope()
+    val currentAddKey by rememberUpdatedState(::addKey)
+    val recorder = remember(scope) { PlayerShortcutRecorder(scope) { currentAddKey(it.id) } }
+    GamepadButtons { device, key, pressed ->
+        if (pressed) recorder.onKeyDown(key, device.id) else recorder.onKeyUp(key, device.id)
+    }
     var isListening by remember { mutableStateOf(false) }
 
     DialogSurface(
@@ -418,12 +433,19 @@ private fun ShortcutDialog(
         // work as usual, so that the dialog can be closed without a touch screen.
         modifier = Modifier.onPreviewKeyEvent { event ->
             if (event.repeatsGamepadButton()) return@onPreviewKeyEvent true
-            if (!isListening || event.isCombination) return@onPreviewKeyEvent false
+            if (!isListening) return@onPreviewKeyEvent false
             val key = PlayerShortcutKeys.idOf(event.key) ?: return@onPreviewKeyEvent false
-            event.shortcutDevice()?.let { PlayerSettingsRepository.rememberShortcutDevices(listOf(it)) }
-            if (event.type == KeyEventType.KeyDown) addKey(key)
+            val device = event.shortcutDevice()
+            device?.let { PlayerSettingsRepository.rememberShortcutDevices(listOf(it)) }
+            when (event.type) {
+                KeyEventType.KeyDown -> recorder.onKeyDown(key, device?.id, PlayerShortcutKeys.modifiersOf(event))
+                KeyEventType.KeyUp -> recorder.onKeyUp(key, device?.id)
+            }
             true
-        }.onFocusChanged { isListening = it.isFocused }.keepsKeyboardFocus(),
+        }.onFocusChanged {
+            isListening = it.isFocused
+            if (!isListening) recorder.reset()
+        }.keepsKeyboardFocus(),
     ) {
         Column(
             modifier = Modifier
@@ -442,7 +464,7 @@ private fun ShortcutDialog(
                 )
             }
             keys.forEach { key ->
-                val label = PlayerShortcutKeys.labelOf(key)
+                val label = shortcutLabel(key)
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = label,
@@ -469,7 +491,7 @@ private fun ShortcutDialog(
             Text(
                 text = stringResource(
                     Res.string.player_shortcut_taken_from,
-                    PlayerShortcutKeys.labelOf(key),
+                    shortcutLabel(key),
                     stringResource(other.labelRes),
                 ),
                 style = MaterialTheme.typography.bodyMedium,

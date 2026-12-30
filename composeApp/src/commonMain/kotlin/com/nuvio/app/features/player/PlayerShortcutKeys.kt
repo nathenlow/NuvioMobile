@@ -1,6 +1,11 @@
 package com.nuvio.app.features.player
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import com.nuvio.app.isIos
 
 /**
@@ -104,11 +109,31 @@ internal object PlayerShortcutKeys {
         ?: if (key in reserved) null else "$rawPrefix${key.keyCode}"
 
     fun labelOf(id: String): String = byId[id]?.label
+        ?: modifiers[id]
         // Android keeps its own key code in the upper half of the Compose one.
         ?: "Key ${id.substringAfter(':').toLongOrNull()?.let { if (id.startsWith("android:")) it shr 32 else it } ?: id}"
 
     fun isKnownId(id: String): Boolean =
         id in byId || (RAW_PREFIXES.any(id::startsWith) && id.substringAfter(':').toLongOrNull() != null)
+
+    const val SHIFT = "shift"
+
+    /** Only work together with another key. */
+    private val modifiers = mapOf(
+        SHIFT to "Shift",
+        "ctrl" to "Ctrl",
+        "alt" to if (isIos) "Option" else "Alt",
+        "meta" to if (isIos) "Cmd" else "Meta",
+    )
+
+    fun isModifier(id: String): Boolean = id in modifiers
+
+    fun modifiersOf(event: KeyEvent): Set<String> = buildSet {
+        if (event.isShiftPressed) add(SHIFT)
+        if (event.isCtrlPressed) add("ctrl")
+        if (event.isAltPressed) add("alt")
+        if (event.isMetaPressed) add("meta")
+    }
 
     fun isGamepadButton(id: String): Boolean = id.startsWith("button_")
 
