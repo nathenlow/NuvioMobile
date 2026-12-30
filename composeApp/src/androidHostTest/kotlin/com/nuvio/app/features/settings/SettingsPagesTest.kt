@@ -233,7 +233,7 @@ class SettingsPagesTest {
             mapOf(
                 "playback-touch-gestures" to SettingsPage.PlaybackInterface,
                 "playback-remember-brightness" to SettingsPage.PlaybackInterface,
-                "playback-player-shortcuts" to SettingsPage.PlaybackShortcuts,
+                "playback-page-Shortcuts" to SettingsPage.PlaybackShortcuts,
                 "playback-preferred-audio" to SettingsPage.PlaybackAudio,
                 "playback-preferred-subtitles" to SettingsPage.PlaybackSubtitles,
                 "playback-auto-switch-engine" to SettingsPage.PlaybackPlayer,

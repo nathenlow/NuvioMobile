@@ -138,8 +138,6 @@ actual object PlayerSettingsStorage {
         holdToSpeedEnabledKey,
         holdToSpeedValueKey,
         touchGesturesEnabledKey,
-        shortcutsKey,
-        shortcutProfilesKey,
         rememberBrightnessKey,
         externalPlayerEnabledKey,
         externalPlayerForwardSubtitlesKey,
@@ -378,14 +376,8 @@ actual object PlayerSettingsStorage {
         return defaults.stringForKey(key)
     }
 
-    actual fun saveShortcuts(shortcuts: String?) {
-        val defaults = NSUserDefaults.standardUserDefaults
-        val key = ProfileScopedKey.of(shortcutsKey)
-        if (shortcuts.isNullOrBlank()) {
-            defaults.removeObjectForKey(key)
-        } else {
-            defaults.setObject(shortcuts, forKey = key)
-        }
+    actual fun saveShortcuts(shortcuts: String) {
+        NSUserDefaults.standardUserDefaults.setObject(shortcuts, forKey = ProfileScopedKey.of(shortcutsKey))
     }
 
     actual fun loadShortcutProfiles(): String? {
@@ -394,14 +386,8 @@ actual object PlayerSettingsStorage {
         return defaults.stringForKey(key)
     }
 
-    actual fun saveShortcutProfiles(profiles: String?) {
-        val defaults = NSUserDefaults.standardUserDefaults
-        val key = ProfileScopedKey.of(shortcutProfilesKey)
-        if (profiles.isNullOrBlank()) {
-            defaults.removeObjectForKey(key)
-        } else {
-            defaults.setObject(profiles, forKey = key)
-        }
+    actual fun saveShortcutProfiles(profiles: String) {
+        NSUserDefaults.standardUserDefaults.setObject(profiles, forKey = ProfileScopedKey.of(shortcutProfilesKey))
     }
 
     actual fun loadShortcutDevices(): String? {
@@ -410,14 +396,8 @@ actual object PlayerSettingsStorage {
         return defaults.stringForKey(key)
     }
 
-    actual fun saveShortcutDevices(devices: String?) {
-        val defaults = NSUserDefaults.standardUserDefaults
-        val key = ProfileScopedKey.of(shortcutDevicesKey)
-        if (devices.isNullOrBlank()) {
-            defaults.removeObjectForKey(key)
-        } else {
-            defaults.setObject(devices, forKey = key)
-        }
+    actual fun saveShortcutDevices(devices: String) {
+        NSUserDefaults.standardUserDefaults.setObject(devices, forKey = ProfileScopedKey.of(shortcutDevicesKey))
     }
 
     actual fun loadRememberBrightness(): Boolean? = loadBoolean(rememberBrightnessKey)
@@ -1508,6 +1488,7 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(holdToSpeedEnabledKey)?.let(::saveHoldToSpeedEnabled)
         payload.decodeSyncFloat(holdToSpeedValueKey)?.let(::saveHoldToSpeedValue)
         payload.decodeSyncBoolean(touchGesturesEnabledKey)?.let(::saveTouchGesturesEnabled)
+        // Not in syncKeys: an older app version leaves these out, which must not delete them.
         payload.decodeSyncString(shortcutsKey)?.let(::saveShortcuts)
         payload.decodeSyncString(shortcutProfilesKey)?.let(::saveShortcutProfiles)
         payload.decodeSyncBoolean(rememberBrightnessKey)?.let(::saveRememberBrightness)

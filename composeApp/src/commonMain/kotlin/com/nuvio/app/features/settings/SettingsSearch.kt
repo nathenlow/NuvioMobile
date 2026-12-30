@@ -694,12 +694,6 @@ internal fun settingsSearchEntries(
                 stringResource(Res.string.settings_playback_remember_brightness),
                 stringResource(Res.string.settings_playback_remember_brightness_description),
             ),
-            PlaybackSearchRow(
-                "player-shortcuts",
-                stringResource(Res.string.settings_playback_page_shortcuts),
-                stringResource(Res.string.settings_playback_page_shortcuts_description),
-                page = SettingsPage.PlaybackShortcuts,
-            ),
             PlaybackSearchRow("hold-speed", stringResource(Res.string.settings_playback_hold_speed)),
             PlaybackSearchRow("parental-guide", stringResource(Res.string.settings_playback_parental_guide), stringResource(Res.string.settings_playback_parental_guide_description)),
             PlaybackSearchRow("exo-chapters", stringResource(Res.string.settings_playback_exo_chapters), stringResource(Res.string.settings_playback_exo_chapters_description)),

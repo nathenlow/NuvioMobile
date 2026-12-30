@@ -282,9 +282,12 @@ internal class PlayerScreenRuntime(
     var showStreamInfo by mutableStateOf(false)
     var showPartyPanel by mutableStateOf(false)
     var showPartyChat by mutableStateOf(false)
-    val isPanelOpen: Boolean
+    val isPanelOpen: Boolean get() = showPartyPanel || isMenuOpen
+    val isMenuOpen: Boolean
         get() = showAudioModal || showSubtitleModal || showVideoSettingsModal || showStreamInfo ||
-            showPartyPanel || showSourcesPanel || showEpisodesPanel || showSubmitIntroModal
+            showSourcesPanel || showEpisodesPanel || showSubmitIntroModal
+    /** The watch party or a panel, next to or on top of the player, has the keyboard focus. */
+    var isPanelFocused by mutableStateOf(false)
     var partyBehind by mutableStateOf(false)
     var partyBehindMs by mutableStateOf<Long?>(null)
     var partyRateNudge: Float? = null

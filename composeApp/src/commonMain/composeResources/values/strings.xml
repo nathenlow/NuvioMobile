@@ -2738,10 +2738,11 @@
     <string name="player_shortcut_device_forget">Forget device</string>
     <string name="player_shortcut_close">Close player</string>
     <string name="player_shortcut_not_set">Not set</string>
-    <string name="player_shortcut_press_key">Press a key or button on any device to add it.</string>
+    <string name="player_shortcut_press_key">Press a key or button on any device to add it. Tab goes to the buttons below.</string>
     <string name="player_shortcut_remove_key">Remove %1$s</string>
     <string name="player_shortcut_taken_from">%1$s no longer controls “%2$s”.</string>
     <string name="player_shortcut_reset_all">Reset all shortcuts</string>
+    <string name="player_shortcut_reset">Reset</string>
     <string name="settings_playback_page_audio">Audio</string>
     <string name="settings_playback_page_audio_description">Preferred languages and audio output</string>
     <string name="settings_playback_page_subtitles">Subtitles</string>

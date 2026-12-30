@@ -34,28 +34,38 @@ data class PlayerShortcutSetup(
 
     fun device(id: String?): PlayerShortcutDevice? = devices.firstOrNull { it.id == id }
 
+    /**
+     * The active profile of a device; null is the universal one. When the active one was deleted on another
+     * phone, another profile of the device takes its place.
+     */
+    fun activeProfile(device: PlayerShortcutDevice): PlayerShortcutProfile? = device.activeProfileId?.let { active ->
+        profile(active) ?: device.profileIds.firstNotNullOfOrNull(::profile)
+    }
+
     /** The keys of a profile on top of the universal ones; null is the universal profile. */
     fun shortcutsOf(profileId: String?): PlayerShortcuts =
         profile(profileId)?.let { PlayerShortcuts(it.keys, base = universal) } ?: universal
 
     /**
-     * The shortcuts of the active profile. The keys that switch profile in the other profiles of the device work
-     * too, unless the active one uses them: otherwise a device could not leave a profile without such a key.
+     * The shortcuts of the active profile. The keys that switch profile in the other profiles of the device, and
+     * in the universal one, work too, unless the active one uses them: otherwise a device could not leave a profile without such a key.
      */
     fun shortcutsFor(deviceId: String?): PlayerShortcuts {
         val device = device(deviceId) ?: return universal
-        val active = shortcutsOf(device.activeProfileId)
+        val activeId = activeProfile(device)?.id
+        val active = shortcutsOf(activeId)
         val switch = PlayerShortcutAction.SwitchProfile
-        val otherSwitchKeys = device.profileIds
-            .filter { it != device.activeProfileId && profile(it) != null }
+        val otherSwitchKeys = (device.profileIds.filter { profile(it) != null } + null)
+            .filter { it != activeId }
             .flatMap { shortcutsOf(it).keysFor(switch) }
             .filter { active.tapActionFor(it) == null && active.heldActionFor(it) == null }
         if (otherSwitchKeys.isEmpty()) return active
         return active.copy(changed = active.changed + (switch to (active.keysFor(switch) + otherSwitchKeys).distinct()))
     }
 
+    /** Changes nothing when the profile no longer exists. */
     fun withShortcuts(profileId: String?, shortcuts: PlayerShortcuts): PlayerShortcutSetup =
-        if (profile(profileId) == null) {
+        if (profileId == null) {
             copy(universal = shortcuts)
         } else {
             copy(profiles = profiles.map { if (it.id == profileId) it.copy(keys = shortcuts.changed) else it })
@@ -100,7 +110,7 @@ data class PlayerShortcutSetup(
         val linked: List<String?> = device.profileIds.filter { profile(it) != null }
         if (linked.isEmpty()) return null
         val choices = if (linked.size == 1) linked + null else linked
-        val active = profile(device.activeProfileId)?.id
+        val active = activeProfile(device)?.id
         return activate(device.id, choices[(choices.indexOf(active) + 1) % choices.size])
     }
 
@@ -115,11 +125,10 @@ data class PlayerShortcutSetup(
         )
     }
 
-    fun encodeProfiles(): String? = profiles.takeIf { it.isNotEmpty() }?.let { list ->
-        Json.encodeToString(list.map { SavedProfile(it.id, it.name, encodeShortcutKeys(it.keys)) })
-    }
+    fun encodeProfiles(): String =
+        Json.encodeToString(profiles.map { SavedProfile(it.id, it.name, encodeShortcutKeys(it.keys)) })
 
-    fun encodeDevices(): String? = devices.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }
+    fun encodeDevices(): String = Json.encodeToString(devices)
 
     companion object {
         fun decode(universal: String?, profiles: String?, devices: String?) = PlayerShortcutSetup(

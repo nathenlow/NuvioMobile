@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.isIos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -70,16 +71,17 @@ data class PlayerShortcuts(
         withKeys(action, keysFor(action) - key)
 
     /** Also takes the inherited keys back from the actions that use them now. */
-    fun withInherited(action: PlayerShortcutAction): PlayerShortcuts = withKeys(action, inheritedKeysFor(action))
+    fun withInherited(action: PlayerShortcutAction): PlayerShortcuts =
+        withKeys(action, inheritedKeysFor(action)).let { it.copy(changed = it.changed - action) }
 
+    /** Keys of a profile stay its own when the universal ones are the same, as those can change later. */
     private fun withKeys(action: PlayerShortcutAction, keys: List<String>): PlayerShortcuts = copy(
         changed = (changed.mapValues { (other, otherKeys) ->
             if (other.competesWith(action)) otherKeys - keys.toSet() else otherKeys
-        } + (action to keys)).filter { (other, otherKeys) -> otherKeys != inheritedKeysFor(other) },
+        } + (action to keys)).filter { (other, otherKeys) -> base != null || otherKeys != inheritedKeysFor(other) },
     )
 
-    /** Null when nothing was changed. */
-    fun encode(): String? = if (changed.isEmpty()) null else Json.encodeToString(encodeShortcutKeys(changed))
+    fun encode(): String = if (changed.isEmpty()) "" else Json.encodeToString(encodeShortcutKeys(changed))
 
     companion object {
         fun decode(value: String?): PlayerShortcuts {
@@ -107,11 +109,14 @@ internal class PlayerShortcutKeyHandler(
     private val shortcuts: (deviceId: String?) -> PlayerShortcuts,
     private val isEnabled: (PlayerShortcutAction) -> Boolean,
     private val perform: (action: PlayerShortcutAction, deviceId: String?) -> Unit,
-    private val startHold: (PlayerShortcutAction) -> Unit,
+    /** False when it could not start; the key then only does its tap action. */
+    private val startHold: (PlayerShortcutAction) -> Boolean,
     private val endHold: (PlayerShortcutAction) -> Unit,
+    /** Android sends a key again and again while it is held, iOS only once. */
+    private val repeatsKeys: Boolean = isIos,
 ) {
     private class Press(val tap: PlayerShortcutAction?, val held: PlayerShortcutAction?) {
-        var holdJob: Job? = null
+        var job: Job? = null
         var isHolding = false
     }
 
@@ -124,15 +129,29 @@ internal class PlayerShortcutKeyHandler(
             return true
         }
         val deviceShortcuts = shortcuts(deviceId)
-        val tap = deviceShortcuts.tapActionFor(key)?.takeIf(isEnabled)
-        val held = deviceShortcuts.heldActionFor(key)?.takeIf(isEnabled)
-        if (tap == null && held == null) return false
+        val tapAction = deviceShortcuts.tapActionFor(key)
+        val heldAction = deviceShortcuts.heldActionFor(key)
+        val tap = tapAction?.takeIf(isEnabled)
+        val held = heldAction?.takeIf(isEnabled)
+        if (tap == null && held == null) {
+            // Android turns an unused gamepad button into another key, such as B into Back.
+            return (tapAction != null || heldAction != null) && PlayerShortcutKeys.isGamepadButton(key)
+        }
         val press = Press(tap, held)
         presses[deviceId to key] = press
         when {
-            held == null -> tap?.let { perform(it, deviceId) }
+            held == null -> tap?.let {
+                perform(it, deviceId)
+                if (repeatsKeys && it.repeats) press.job = scope.launch {
+                    delay(HOLD_DELAY_MS)
+                    while (true) {
+                        if (isEnabled(it)) perform(it, deviceId)
+                        delay(REPEAT_INTERVAL_MS)
+                    }
+                }
+            }
             tap == null -> hold(press, held)
-            else -> press.holdJob = scope.launch {
+            else -> press.job = scope.launch {
                 delay(HOLD_DELAY_MS)
                 hold(press, held)
             }
@@ -156,16 +175,16 @@ internal class PlayerShortcutKeyHandler(
     }
 
     private fun hold(press: Press, action: PlayerShortcutAction) {
-        press.isHolding = true
-        startHold(action)
+        press.isHolding = startHold(action)
     }
 
     private fun stop(press: Press) {
-        press.holdJob?.cancel()
+        press.job?.cancel()
         if (press.isHolding) press.held?.let(endHold)
     }
 
     companion object {
         const val HOLD_DELAY_MS = 400L
+        const val REPEAT_INTERVAL_MS = 150L
     }
 }

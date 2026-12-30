@@ -3,6 +3,7 @@ package com.nuvio.app.features.player
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PlayerShortcutSetupTest {
     private val films = PlayerShortcutProfile("films", "Films", mapOf(PlayerShortcutAction.PlayPause to listOf("button_a")))
@@ -73,6 +74,37 @@ class PlayerShortcutSetupTest {
         assertEquals(switch, universal.shortcutsFor("pad").tapActionFor("button_x"))
         assertEquals(PlayerShortcutAction.NextEpisode, universal.shortcutsFor("pad").tapActionFor("n"))
         assertNull(universal.shortcutsFor("remote").tapActionFor("button_x"))
+    }
+
+    @Test
+    fun theUniversalSwitchKeyLeadsBackFromAProfileWithoutOne() {
+        val switch = PlayerShortcutAction.SwitchProfile
+        val linked = setup
+            .withShortcuts("films", setup.shortcutsOf("films").withoutKey(switch, "p"))
+            .activate("pad", "films")
+        assertEquals(switch, linked.shortcutsFor("pad").tapActionFor("p"))
+    }
+
+    @Test
+    fun aCopyOfTheUniversalProfileStaysIndependentWhenItChanges() {
+        val copy = PlayerShortcutProfile("copy", "Copy", PlayerShortcutAction.entries.associateWith(setup.universal::keysFor))
+        val copied = setup.withProfile(copy)
+        val changed = copied
+            .withShortcuts("copy", copied.shortcutsOf("copy").withKey(PlayerShortcutAction.PlayPause, "x"))
+            .withShortcuts(null, PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "y"))
+        assertEquals(listOf("m"), changed.shortcutsOf("copy").keysFor(PlayerShortcutAction.Mute))
+        val inherited = changed.shortcutsOf("copy").withInherited(PlayerShortcutAction.Mute)
+        assertEquals(listOf("m", "y"), inherited.keysFor(PlayerShortcutAction.Mute))
+        assertTrue(PlayerShortcutAction.Mute !in inherited.changed)
+    }
+
+    @Test
+    fun aProfileDeletedOnAnotherPhoneMakesWayForAnotherOne() {
+        val synced = setup.activate("pad", "series").activate("pad", "films").copy(profiles = listOf(series))
+        assertEquals("series", synced.activeProfile(synced.device("pad")!!)?.id)
+        assertEquals(PlayerShortcutAction.NextEpisode, synced.shortcutsFor("pad").tapActionFor("button_a"))
+        // Keys for it must not end up in the universal profile.
+        assertEquals(synced, synced.withShortcuts("films", PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "x")))
     }
 
     @Test

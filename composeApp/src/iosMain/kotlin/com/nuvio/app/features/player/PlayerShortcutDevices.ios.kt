@@ -18,6 +18,7 @@ import platform.GameController.GCControllerDidDisconnectNotification
 import platform.GameController.GCKeyboard
 import platform.GameController.GCKeyboardDidConnectNotification
 import platform.GameController.GCKeyboardDidDisconnectNotification
+import platform.UIKit.UIApplicationWillResignActiveNotification
 
 /** iOS reports every connected keyboard as one. */
 private val anyKeyboard = ConnectedShortcutDevice("keyboard", "Keyboard")
@@ -38,10 +39,10 @@ private fun GCController.toShortcutDevice(): ConnectedShortcutDevice {
 }
 
 @Composable
-private fun ConnectionEffect(onChange: () -> Unit) {
+private fun NotificationEffect(names: List<String?>, onChange: () -> Unit) {
     val currentOnChange by rememberUpdatedState(onChange)
     DisposableEffect(Unit) {
-        val observers = connectionNotifications.map { name ->
+        val observers = names.map { name ->
             NSNotificationCenter.defaultCenter.addObserverForName(
                 name = name,
                 `object` = null,
@@ -57,7 +58,7 @@ internal actual fun rememberConnectedShortcutDevices(): List<ConnectedShortcutDe
     fun connected() = (listOfNotNull(anyKeyboard.takeIf { GCKeyboard.coalescedKeyboard != null }) +
         gamepads().map { it.toShortcutDevice() }).distinctBy { it.id }
     var devices by remember { mutableStateOf(connected()) }
-    ConnectionEffect { devices = connected() }
+    NotificationEffect(connectionNotifications) { devices = connected() }
     return devices
 }
 
@@ -66,26 +67,50 @@ internal actual fun KeyEvent.shortcutDevice(): ConnectedShortcutDevice? = anyKey
 /** iOS also sends some gamepad buttons, such as B and X, as presses without a keyboard key. */
 internal actual fun KeyEvent.repeatsGamepadButton(): Boolean {
     val press = uikitEventOrNull ?: return false
-    return press.key == null && gamepads().isNotEmpty()
+    return press.key == null && gamepads().any { it.extendedGamepad != null }
 }
 
 @Composable
 internal actual fun GamepadButtons(onButton: (device: ConnectedShortcutDevice, key: String, pressed: Boolean) -> Unit) {
     val currentOnButton by rememberUpdatedState(onButton)
-    fun listen() = gamepads().forEach { gamepad ->
-        val device = gamepad.toShortcutDevice()
-        gamepad.shortcutButtons().forEach { (button, key) ->
-            button.pressedChangedHandler = { _, _, pressed -> currentOnButton(device, key, pressed) }
-        }
+    val heldButtons = remember { mutableSetOf<Pair<ConnectedShortcutDevice, String>>() }
+    // iOS may not report the release of a button when its gamepad disconnects or the app goes to the background.
+    fun releaseButtons(isGone: (ConnectedShortcutDevice) -> Boolean) = heldButtons.filter { isGone(it.first) }.forEach {
+        heldButtons -= it
+        currentOnButton(it.first, it.second, false)
     }
-    ConnectionEffect { listen() }
+    NotificationEffect(connectionNotifications) {
+        listenToGamepads()
+        val connected = gamepads().map { it.toShortcutDevice() }
+        releaseButtons { it !in connected }
+    }
+    NotificationEffect(listOf(UIApplicationWillResignActiveNotification)) { releaseButtons { true } }
     DisposableEffect(Unit) {
-        listen()
+        val listener: ButtonListener = { device, key, pressed ->
+            if (pressed) heldButtons += device to key else heldButtons -= device to key
+            currentOnButton(device, key, pressed)
+        }
+        buttonListeners += listener
+        listenToGamepads()
         onDispose {
-            gamepads().forEach { gamepad ->
-                gamepad.shortcutButtons().forEach { (button, _) -> button.pressedChangedHandler = null }
+            buttonListeners -= listener
+            if (buttonListeners.isEmpty()) {
+                gamepads().forEach { gamepad ->
+                    gamepad.shortcutButtons().forEach { (button, _) -> button.pressedChangedHandler = null }
+                }
             }
         }
+    }
+}
+
+private typealias ButtonListener = (device: ConnectedShortcutDevice, key: String, pressed: Boolean) -> Unit
+
+private val buttonListeners = mutableListOf<ButtonListener>()
+
+private fun listenToGamepads() = gamepads().forEach { gamepad ->
+    val device = gamepad.toShortcutDevice()
+    gamepad.shortcutButtons().forEach { (button, key) ->
+        button.pressedChangedHandler = { _, _, pressed -> buttonListeners.lastOrNull()?.invoke(device, key, pressed) }
     }
 }
 

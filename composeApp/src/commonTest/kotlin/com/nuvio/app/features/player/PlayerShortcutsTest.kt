@@ -49,7 +49,7 @@ class PlayerShortcutsTest {
             .withKey(PlayerShortcutAction.NextEpisode, "num6")
             .withoutKey(PlayerShortcutAction.Close, "escape")
         assertEquals(shortcuts, PlayerShortcuts.decode(shortcuts.encode()))
-        assertNull(PlayerShortcuts().encode())
+        assertEquals("", PlayerShortcuts().encode())
         assertEquals(PlayerShortcuts(), PlayerShortcuts.decode("not json"))
         val fromNewerVersion = PlayerShortcuts.decode("""{"dance":["d"],"mute":["x","warp"]}""")
         assertEquals(listOf("x"), fromNewerVersion.keysFor(PlayerShortcutAction.Mute))
@@ -66,7 +66,7 @@ class PlayerShortcutsTest {
     fun numberPadKeysAreTheirOwnKeysAndSystemKeysAreLeftAlone() {
         assertEquals("num4", PlayerShortcutKeys.idOf(Key.NumPad4))
         assertEquals("4", PlayerShortcutKeys.idOf(Key.Four))
-        for (key in listOf(Key.Back, Key.VolumeUp, Key.ShiftLeft, Key.Unknown)) assertNull(PlayerShortcutKeys.idOf(key))
+        for (key in listOf(Key.Back, Key.Tab, Key.VolumeUp, Key.ShiftLeft, Key.Unknown)) assertNull(PlayerShortcutKeys.idOf(key))
     }
 
     @Test
@@ -115,19 +115,57 @@ class PlayerShortcutsTest {
         val handler = handler(events, isEnabled = { it == PlayerShortcutAction.LockControls })
         assertFalse(handler.onKeyDown("space"))
         assertFalse(handler.onKeyDown("f9"))
+        assertFalse(handler.onKeyDown("button_b"))
         assertTrue(handler.onKeyDown("l"))
         assertEquals(listOf("tap LockControls"), events)
     }
 
+    @Test
+    fun aDisabledGamepadButtonDoesNotBecomeAnotherKey() = runTest {
+        val events = mutableListOf<String>()
+        val shortcuts = PlayerShortcuts().withKey(PlayerShortcutAction.PlayPause, "button_b")
+        assertTrue(handler(events, shortcuts = shortcuts, isEnabled = { false }).onKeyDown("button_b"))
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun aHoldThatCannotStartIsATap() = runTest {
+        val events = mutableListOf<String>()
+        val handler = handler(events, canHold = false)
+        handler.onKeyDown("space")
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS * 2)
+        handler.onKeyUp("space")
+        assertEquals(listOf("tap PlayPause"), events)
+    }
+
+    @Test
+    fun heldKeysRepeatWhereThePlatformDoesNotRepeatThem() = runTest {
+        val events = mutableListOf<String>()
+        val handler = handler(events, repeatsKeys = true)
+        handler.onKeyDown("right")
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS + PlayerShortcutKeyHandler.REPEAT_INTERVAL_MS + 1)
+        assertEquals(List(3) { "tap SeekForward" }, events)
+        handler.onKeyUp("right")
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS * 2)
+        assertEquals(3, events.size)
+    }
+
     private fun TestScope.handler(
         events: MutableList<String>,
+        shortcuts: PlayerShortcuts = PlayerShortcuts(),
+        canHold: Boolean = true,
+        repeatsKeys: Boolean = false,
         isEnabled: (PlayerShortcutAction) -> Boolean = { true },
     ) = PlayerShortcutKeyHandler(
         scope = this,
-        shortcuts = { PlayerShortcuts() },
+        shortcuts = { shortcuts },
         isEnabled = isEnabled,
         perform = { action, _ -> events += "tap $action" },
-        startHold = { events += "start $it" },
+        startHold = {
+            if (canHold) events += "start $it"
+            canHold
+        },
         endHold = { events += "end $it" },
+        repeatsKeys = repeatsKeys,
     )
 }

@@ -637,9 +637,11 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.saveTouchGesturesEnabled(enabled)
     }
 
-    fun setShortcuts(value: PlayerShortcutSetup) {
+    /** Starts from the latest setup, which a sync or another device may have changed since it was shown. */
+    fun updateShortcuts(change: (PlayerShortcutSetup) -> PlayerShortcutSetup) {
         ensureLoaded()
         val previous = shortcuts
+        val value = change(previous)
         if (previous == value) return
         shortcuts = value
         publish()
@@ -648,10 +650,8 @@ object PlayerSettingsRepository {
         if (previous.devices != value.devices) PlayerSettingsStorage.saveShortcutDevices(value.encodeDevices())
     }
 
-    fun rememberShortcutDevices(devices: List<ConnectedShortcutDevice>) {
-        ensureLoaded()
-        setShortcuts(shortcuts.withSeenDevices(devices))
-    }
+    fun rememberShortcutDevices(devices: List<ConnectedShortcutDevice>) =
+        updateShortcuts { it.withSeenDevices(devices) }
 
     fun setRememberBrightness(enabled: Boolean) {
         ensureLoaded()

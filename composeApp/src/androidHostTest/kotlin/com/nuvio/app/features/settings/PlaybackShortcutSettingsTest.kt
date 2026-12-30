@@ -83,7 +83,19 @@ class PlaybackShortcutSettingsTest {
         compose.onNodeWithText("Space, Esc, Num 6").assertIsDisplayed()
 
         compose.onNodeWithText("Reset all shortcuts").performScrollTo().performClick()
+        compose.onNodeWithText("Reset").performClick()
         compose.waitForIdle()
+        assertEquals(PlayerShortcuts(), saved().universal)
+    }
+
+    @Test
+    fun theKeyDialogCanBeLeftWithTheKeyboard() {
+        showPage()
+        compose.onNodeWithText("Next episode").performScrollTo().performClick()
+        // Past the button that removes N.
+        repeat(2) { press(Key.Tab) }
+        press(Key.Enter)
+        compose.onNode(isDialog()).assertDoesNotExist()
         assertEquals(PlayerShortcuts(), saved().universal)
     }
 
@@ -93,9 +105,7 @@ class PlaybackShortcutSettingsTest {
         showPage()
         compose.onNodeWithText("Connected · Universal").assertIsDisplayed()
         // Added directly: a text field in a dialog never becomes idle in Robolectric.
-        PlayerSettingsRepository.setShortcuts(
-            PlayerSettingsRepository.uiState.value.shortcuts.withProfile(PlayerShortcutProfile("films", "Films")),
-        )
+        PlayerSettingsRepository.updateShortcuts { it.withProfile(PlayerShortcutProfile("films", "Films")) }
         compose.onNodeWithText("Films").performClick()
 
         compose.onNodeWithText("Next episode").performScrollTo().performClick()

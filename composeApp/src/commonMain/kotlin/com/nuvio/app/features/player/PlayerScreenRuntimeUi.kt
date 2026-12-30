@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -330,7 +331,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             )
         }
     }
-    Box(modifier = panelModifier) {
+    Box(modifier = panelModifier.onFocusChanged { isPanelFocused = it.hasFocus }) {
         RenderParty(
             runtime = runtime,
             panelWidth = partyPanelWidth,
@@ -493,7 +494,10 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             onSubmitIntroClick = if (
                 isSeries &&
                 playerSettingsUiState.introSubmitEnabled &&
-                playerSettingsUiState.introDbApiKey.isNotBlank()
+                playerSettingsUiState.introDbApiKey.isNotBlank() &&
+                activeSeasonNumber != null &&
+                activeEpisodeNumber != null &&
+                submitIntroImdbId(activeVideoId, parentMetaId, playingMeta) != null
             ) {
                 { showSubmitIntroModal = true }
             } else {

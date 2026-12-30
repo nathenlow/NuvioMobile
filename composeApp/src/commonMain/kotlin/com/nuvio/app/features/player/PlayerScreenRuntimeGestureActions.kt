@@ -75,11 +75,14 @@ internal fun PlayerScreenRuntime.closePanels() {
     showSubtitleModal = false
     showVideoSettingsModal = false
     showStreamInfo = false
+    showSubmitIntroModal = false
+    if (showSourcesPanel) PlayerStreamsRepository.stopSourcesLoading()
     showSourcesPanel = false
+    // Only then: clearing also pauses the plugin searches that look for another source.
+    if (showEpisodesPanel) PlayerStreamsRepository.clearEpisodeStreams()
     showEpisodesPanel = false
     showChaptersPanel = false
     episodeStreamsPanelState = EpisodeStreamsPanelState()
-    PlayerStreamsRepository.clearEpisodeStreams()
 }
 
 internal fun PlayerScreenRuntime.unlockPlayerControls() {
@@ -288,16 +291,19 @@ internal fun PlayerScreenRuntime.cyclePlaybackSpeed() {
     controlsVisible = true
 }
 
-/** The setting only turns off the touch gesture; a key is turned off by removing its shortcut. */
-internal fun PlayerScreenRuntime.activateHoldToSpeed(fromKey: Boolean = false) {
-    if (!fromKey && !playerSettingsUiState.holdToSpeedEnabled) return
-    if (isPartySynced) return
-    val controller = playerController ?: return
-    if (speedBoostRestoreSpeed != null) return
+/**
+ * The setting only turns off the touch gesture; a key is turned off by removing its shortcut. False when the
+ * speed stays the same.
+ */
+internal fun PlayerScreenRuntime.activateHoldToSpeed(fromKey: Boolean = false): Boolean {
+    if (!fromKey && !playerSettingsUiState.holdToSpeedEnabled) return false
+    if (isPartySynced) return false
+    val controller = playerController ?: return false
+    if (speedBoostRestoreSpeed != null) return false
 
     val targetSpeed = playerSettingsUiState.holdToSpeedValue
     val currentSpeed = playbackSnapshot.playbackSpeed
-    if (abs(currentSpeed - targetSpeed) < 0.01f) return
+    if (abs(currentSpeed - targetSpeed) < 0.01f) return false
 
     isHoldToSpeedGestureActive = true
     speedBoostRestoreSpeed = currentSpeed
@@ -307,6 +313,7 @@ internal fun PlayerScreenRuntime.activateHoldToSpeed(fromKey: Boolean = false) {
         icon = GestureFeedbackIcon.Speed,
     )
     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+    return true
 }
 
 internal fun PlayerScreenRuntime.deactivateHoldToSpeed() {

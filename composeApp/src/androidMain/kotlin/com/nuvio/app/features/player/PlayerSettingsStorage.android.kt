@@ -142,8 +142,6 @@ actual object PlayerSettingsStorage {
         holdToSpeedEnabledKey,
         holdToSpeedValueKey,
         touchGesturesEnabledKey,
-        shortcutsKey,
-        shortcutProfilesKey,
         rememberBrightnessKey,
         externalPlayerEnabledKey,
         externalPlayerForwardSubtitlesKey,
@@ -398,52 +396,22 @@ actual object PlayerSettingsStorage {
     actual fun loadShortcuts(): String? =
         preferences?.getString(ProfileScopedKey.of(shortcutsKey), null)
 
-    actual fun saveShortcuts(shortcuts: String?) {
-        preferences
-            ?.edit()
-            ?.apply {
-                val key = ProfileScopedKey.of(shortcutsKey)
-                if (shortcuts.isNullOrBlank()) {
-                    remove(key)
-                } else {
-                    putString(key, shortcuts)
-                }
-            }
-            ?.apply()
+    actual fun saveShortcuts(shortcuts: String) {
+        preferences?.edit()?.putString(ProfileScopedKey.of(shortcutsKey), shortcuts)?.apply()
     }
 
     actual fun loadShortcutProfiles(): String? =
         preferences?.getString(ProfileScopedKey.of(shortcutProfilesKey), null)
 
-    actual fun saveShortcutProfiles(profiles: String?) {
-        preferences
-            ?.edit()
-            ?.apply {
-                val key = ProfileScopedKey.of(shortcutProfilesKey)
-                if (profiles.isNullOrBlank()) {
-                    remove(key)
-                } else {
-                    putString(key, profiles)
-                }
-            }
-            ?.apply()
+    actual fun saveShortcutProfiles(profiles: String) {
+        preferences?.edit()?.putString(ProfileScopedKey.of(shortcutProfilesKey), profiles)?.apply()
     }
 
     actual fun loadShortcutDevices(): String? =
         preferences?.getString(ProfileScopedKey.of(shortcutDevicesKey), null)
 
-    actual fun saveShortcutDevices(devices: String?) {
-        preferences
-            ?.edit()
-            ?.apply {
-                val key = ProfileScopedKey.of(shortcutDevicesKey)
-                if (devices.isNullOrBlank()) {
-                    remove(key)
-                } else {
-                    putString(key, devices)
-                }
-            }
-            ?.apply()
+    actual fun saveShortcutDevices(devices: String) {
+        preferences?.edit()?.putString(ProfileScopedKey.of(shortcutDevicesKey), devices)?.apply()
     }
 
     actual fun loadRememberBrightness(): Boolean? =
@@ -1835,6 +1803,7 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(holdToSpeedEnabledKey)?.let(::saveHoldToSpeedEnabled)
         payload.decodeSyncFloat(holdToSpeedValueKey)?.let(::saveHoldToSpeedValue)
         payload.decodeSyncBoolean(touchGesturesEnabledKey)?.let(::saveTouchGesturesEnabled)
+        // Not in syncKeys: an older app version leaves these out, which must not delete them.
         payload.decodeSyncString(shortcutsKey)?.let(::saveShortcuts)
         payload.decodeSyncString(shortcutProfilesKey)?.let(::saveShortcutProfiles)
         payload.decodeSyncBoolean(rememberBrightnessKey)?.let(::saveRememberBrightness)

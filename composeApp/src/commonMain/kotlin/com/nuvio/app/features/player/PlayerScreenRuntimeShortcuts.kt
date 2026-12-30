@@ -43,9 +43,15 @@ internal fun PlayerScreenRuntime.playerShortcutKeys(): Modifier {
     val connectedDevices = rememberConnectedShortcutDevices()
     LaunchedEffect(connectedDevices) { PlayerSettingsRepository.rememberShortcutDevices(connectedDevices) }
     GamepadButtons { device, key, pressed ->
-        if (pressed) handler.onKeyDown(key, device.id) else handler.onKeyUp(key, device.id)
+        when {
+            !pressed -> handler.onKeyUp(key, device.id)
+            // These buttons do not go through the focus, so a dialog cannot keep them.
+            !isPlayerDialogOpen -> handler.onKeyDown(key, device.id)
+        }
     }
-    ReceiveKeyPresses(active = !isPanelOpen)
+    // An open menu, or the watch party chat, may need the focus.
+    val takesKeys = !isMenuOpen && !showChaptersPanel && !isPanelFocused
+    ReceiveKeyPresses(active = takesKeys)
     DisposableEffect(handler) {
         onDispose { handler.release() }
     }
@@ -55,18 +61,21 @@ internal fun PlayerScreenRuntime.playerShortcutKeys(): Modifier {
             event.shortcutDevice()?.let { PlayerSettingsRepository.rememberShortcutDevices(listOf(it)) }
             handler.onKeyEvent(event)
         }
-        // An open panel or its text fields may need the focus.
-        .keepsKeyboardFocus(active = !isPanelOpen)
+        .keepsKeyboardFocus(active = takesKeys)
 }
+
+private val PlayerScreenRuntime.isPlayerDialogOpen: Boolean
+    get() = showSubmitIntroModal || showSwitchEngineConfirm || pendingP2pSwitch != null
+
+/** Combinations belong to the system. */
+internal val KeyEvent.isCombination: Boolean get() = isCtrlPressed || isAltPressed || isMetaPressed
 
 internal fun PlayerShortcutKeyHandler.onKeyEvent(event: KeyEvent): Boolean {
     if (event.repeatsGamepadButton()) return true
     val key = PlayerShortcutKeys.idOf(event.key) ?: return false
     val deviceId = event.shortcutDevice()?.id
     return when (event.type) {
-        // Combinations belong to the system.
-        KeyEventType.KeyDown -> !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
-            onKeyDown(key, deviceId)
+        KeyEventType.KeyDown -> !event.isCombination && onKeyDown(key, deviceId)
         KeyEventType.KeyUp -> onKeyUp(key, deviceId)
         else -> false
     }
@@ -79,6 +88,7 @@ private fun PlayerScreenRuntime.isShortcutEnabled(action: PlayerShortcutAction):
         PlayerShortcutAction.SeekForward,
         PlayerShortcutAction.HoldSpeed,
         PlayerShortcutAction.PlaybackSpeed,
+        PlayerShortcutAction.SkipSegment,
         -> initialLoadCompleted && errorMessage == null
         else -> true
     }
@@ -111,8 +121,8 @@ internal fun PlayerScreenRuntime.performShortcut(action: PlayerShortcutAction, d
         PlayerShortcutAction.LockControls -> if (playerControlsLocked) unlockPlayerControls() else lockPlayerControls()
         PlayerShortcutAction.SwitchProfile -> switchShortcutProfile(deviceId)
         PlayerShortcutAction.Close -> when {
+            isMenuOpen || showChaptersPanel -> closePanels()
             showPartyPanel -> showPartyPanel = false
-            isPanelOpen || showChaptersPanel -> closePanels()
             else -> {
                 flushWatchProgress()
                 args.onBack()
@@ -123,8 +133,8 @@ internal fun PlayerScreenRuntime.performShortcut(action: PlayerShortcutAction, d
 
 private fun PlayerScreenRuntime.switchShortcutProfile(deviceId: String?) {
     val setup = PlayerSettingsRepository.uiState.value.shortcuts.switchProfile(deviceId) ?: return
-    PlayerSettingsRepository.setShortcuts(setup)
-    val name = setup.profile(setup.device(deviceId)?.activeProfileId)?.name
+    PlayerSettingsRepository.updateShortcuts { setup }
+    val name = setup.device(deviceId)?.let(setup::activeProfile)?.name
     scope.launch {
         showGestureMessage(
             getString(Res.string.player_shortcut_profile_active, name ?: getString(Res.string.player_shortcut_profile_universal)),

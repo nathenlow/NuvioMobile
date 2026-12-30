@@ -17,7 +17,7 @@ internal expect fun KeyEvent.shortcutDevice(): ConnectedShortcutDevice?
 internal expect fun KeyEvent.repeatsGamepadButton(): Boolean
 
 /**
- * Reports gamepad buttons on platforms that do not send them as key events. Only the last one in the
+ * Reports the gamepad buttons that the platform does not send as key events. Only the last one in the
  * composition gets them.
  */
 @Composable

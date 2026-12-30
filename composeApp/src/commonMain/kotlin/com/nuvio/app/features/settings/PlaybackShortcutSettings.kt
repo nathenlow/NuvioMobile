@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -46,8 +47,9 @@ import com.nuvio.app.features.player.PlayerShortcutDevice
 import com.nuvio.app.features.player.PlayerShortcutKeys
 import com.nuvio.app.features.player.PlayerShortcutProfile
 import com.nuvio.app.features.player.PlayerShortcutSetup
-import com.nuvio.app.features.player.keepsKeyboardFocus
 import com.nuvio.app.features.player.PlayerShortcuts
+import com.nuvio.app.features.player.isCombination
+import com.nuvio.app.features.player.keepsKeyboardFocus
 import com.nuvio.app.features.player.rememberConnectedShortcutDevices
 import com.nuvio.app.features.player.repeatsGamepadButton
 import com.nuvio.app.features.player.shortcutDevice
@@ -56,12 +58,13 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 private sealed interface ShortcutSettingsDialog {
-    data class Keys(val action: PlayerShortcutAction) : ShortcutSettingsDialog
+    data class Keys(val action: PlayerShortcutAction, val profileId: String?) : ShortcutSettingsDialog
     data class Device(val id: String) : ShortcutSettingsDialog
 
     /** Names a new or existing profile. */
     data class Name(val profile: PlayerShortcutProfile) : ShortcutSettingsDialog
     data class Delete(val profile: PlayerShortcutProfile) : ShortcutSettingsDialog
+    data class ResetAll(val profileId: String?) : ShortcutSettingsDialog
 }
 
 @Composable
@@ -104,13 +107,16 @@ internal fun PlaybackShortcutSettings(
                         .ifEmpty { stringResource(Res.string.player_shortcut_not_set) }
                     SettingsNavigationRow(
                         title = stringResource(action.labelRes),
-                        description = if (profile != null && action !in shortcuts.changed) {
+                        description = if (
+                            profile != null && action !in shortcuts.changed &&
+                            shortcuts.keysFor(action) == shortcuts.inheritedKeysFor(action)
+                        ) {
                             stringResource(Res.string.player_shortcut_from_universal, keys)
                         } else {
                             keys
                         },
                         isTablet = isTablet,
-                        onClick = { dialog = ShortcutSettingsDialog.Keys(action) },
+                        onClick = { dialog = ShortcutSettingsDialog.Keys(action, profile?.id) },
                     )
                     SettingsGroupDivider(isTablet = isTablet)
                 }
@@ -119,11 +125,7 @@ internal fun PlaybackShortcutSettings(
                     description = null,
                     enabled = shortcuts.changed.isNotEmpty(),
                     isTablet = isTablet,
-                    onClick = {
-                        PlayerSettingsRepository.setShortcuts(
-                            setup.withShortcuts(profile?.id, shortcuts.copy(changed = emptyMap())),
-                        )
-                    },
+                    onClick = { dialog = ShortcutSettingsDialog.ResetAll(profile?.id) },
                 )
             }
         }
@@ -131,28 +133,34 @@ internal fun PlaybackShortcutSettings(
 
     val dismiss = { dialog = null }
     when (val open = dialog) {
-        is ShortcutSettingsDialog.Keys -> ShortcutDialog(
+        // Without the check, a profile that a sync just deleted would pass its new keys on to the universal one.
+        is ShortcutSettingsDialog.Keys -> if (open.profileId == profile?.id) ShortcutDialog(
             action = open.action,
             shortcuts = shortcuts,
             resetLabel = stringResource(
                 if (profile == null) Res.string.action_reset else Res.string.player_shortcut_use_universal,
             ),
             onChange = { change ->
-                // Two keys can arrive before the page shows the first one.
-                val latest = PlayerSettingsRepository.uiState.value.shortcuts
-                PlayerSettingsRepository.setShortcuts(
-                    latest.withShortcuts(profile?.id, change(latest.shortcutsOf(profile?.id))),
-                )
+                PlayerSettingsRepository.updateShortcuts { latest ->
+                    latest.withShortcuts(open.profileId, change(latest.shortcutsOf(open.profileId)))
+                }
             },
             onDismiss = dismiss,
         )
         is ShortcutSettingsDialog.Device -> setup.device(open.id)?.let { device ->
-            DeviceDialog(setup = setup, device = device, onDismiss = dismiss)
+            DeviceDialog(
+                setup = setup,
+                device = device,
+                isConnected = connectedDevices.any { it.id == device.id },
+                onDismiss = dismiss,
+            )
         }
         is ShortcutSettingsDialog.Name -> ProfileNameDialog(
             name = open.profile.name,
             onSave = { name ->
-                PlayerSettingsRepository.setShortcuts(setup.withProfile(open.profile.copy(name = name)))
+                PlayerSettingsRepository.updateShortcuts { latest ->
+                    latest.withProfile((latest.profile(open.profile.id) ?: open.profile).copy(name = name))
+                }
                 selectedProfileId = open.profile.id
                 dialog = null
             },
@@ -169,8 +177,31 @@ internal fun PlaybackShortcutSettings(
                     text = stringResource(Res.string.action_delete),
                     style = DialogButtonStyle.Destructive,
                     onClick = {
-                        PlayerSettingsRepository.setShortcuts(setup.withoutProfile(open.profile.id))
+                        PlayerSettingsRepository.updateShortcuts { it.withoutProfile(open.profile.id) }
                         selectedProfileId = null
+                        dialog = null
+                    },
+                )
+            }
+        }
+        is ShortcutSettingsDialog.ResetAll -> DialogSurface(
+            onDismissRequest = dismiss,
+            title = stringResource(Res.string.player_shortcut_reset_all),
+            message = setup.profile(open.profileId)?.name
+                ?: stringResource(Res.string.player_shortcut_profile_universal),
+        ) {
+            DialogButtons {
+                DialogButton(text = stringResource(Res.string.action_cancel), onClick = dismiss)
+                DialogButton(
+                    text = stringResource(Res.string.player_shortcut_reset),
+                    style = DialogButtonStyle.Destructive,
+                    onClick = {
+                        PlayerSettingsRepository.updateShortcuts { latest ->
+                            latest.withShortcuts(
+                                open.profileId,
+                                latest.shortcutsOf(open.profileId).copy(changed = emptyMap()),
+                            )
+                        }
                         dialog = null
                     },
                 )
@@ -198,7 +229,7 @@ private fun DeviceRows(
     val connectedIds = connectedDevices.map { it.id }.toSet()
     setup.devices.sortedByDescending { it.id in connectedIds }.forEachIndexed { index, device ->
         if (index > 0) SettingsGroupDivider(isTablet = isTablet)
-        val profileName = setup.profile(device.activeProfileId)?.name
+        val profileName = setup.activeProfile(device)?.name
             ?: stringResource(Res.string.player_shortcut_profile_universal)
         SettingsNavigationRow(
             title = device.name,
@@ -276,9 +307,10 @@ private fun ProfileRows(
 private fun DeviceDialog(
     setup: PlayerShortcutSetup,
     device: PlayerShortcutDevice,
+    isConnected: Boolean,
     onDismiss: () -> Unit,
 ) {
-    val active = setup.profile(device.activeProfileId)
+    val active = setup.activeProfile(device)
     DialogSurface(
         onDismissRequest = onDismiss,
         title = device.name,
@@ -291,7 +323,7 @@ private fun DeviceDialog(
             DialogOption(
                 text = stringResource(Res.string.player_shortcut_profile_universal),
                 selected = active == null,
-                onClick = { PlayerSettingsRepository.setShortcuts(setup.activate(device.id, null)) },
+                onClick = { PlayerSettingsRepository.updateShortcuts { it.activate(device.id, null) } },
             )
             setup.profiles.forEach { profile ->
                 val isLinked = profile.id in device.profileIds
@@ -300,12 +332,12 @@ private fun DeviceDialog(
                         text = profile.name,
                         description = if (isLinked) stringResource(Res.string.player_shortcut_device_linked) else null,
                         selected = profile == active,
-                        onClick = { PlayerSettingsRepository.setShortcuts(setup.activate(device.id, profile.id)) },
+                        onClick = { PlayerSettingsRepository.updateShortcuts { it.activate(device.id, profile.id) } },
                         modifier = Modifier.weight(1f),
                     )
                     if (isLinked) {
                         IconButton(
-                            onClick = { PlayerSettingsRepository.setShortcuts(setup.unlink(device.id, profile.id)) },
+                            onClick = { PlayerSettingsRepository.updateShortcuts { it.unlink(device.id, profile.id) } },
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -320,8 +352,10 @@ private fun DeviceDialog(
         DialogButtons {
             DialogButton(
                 text = stringResource(Res.string.player_shortcut_device_forget),
+                // It would come back at once, without its profiles.
+                enabled = !isConnected,
                 onClick = {
-                    PlayerSettingsRepository.setShortcuts(setup.withoutDevice(device.id))
+                    PlayerSettingsRepository.updateShortcuts { it.withoutDevice(device.id) }
                     onDismiss()
                 },
             )
@@ -374,23 +408,27 @@ private fun ShortcutDialog(
         latest.withKey(action, key)
     }
     GamepadButtons { _, key, pressed -> if (pressed) addKey(key) }
+    var isListening by remember { mutableStateOf(false) }
 
     DialogSurface(
         onDismissRequest = onDismiss,
         title = stringResource(action.labelRes),
         message = stringResource(Res.string.player_shortcut_press_key),
-        // Comes before the buttons and the dialog itself, so that Enter, Space and Esc can be shortcuts too.
+        // Comes before the dialog itself, so that Esc can be a shortcut too. Tab goes to the buttons, where keys
+        // work as usual, so that the dialog can be closed without a touch screen.
         modifier = Modifier.onPreviewKeyEvent { event ->
             if (event.repeatsGamepadButton()) return@onPreviewKeyEvent true
+            if (!isListening || event.isCombination) return@onPreviewKeyEvent false
             val key = PlayerShortcutKeys.idOf(event.key) ?: return@onPreviewKeyEvent false
             event.shortcutDevice()?.let { PlayerSettingsRepository.rememberShortcutDevices(listOf(it)) }
             if (event.type == KeyEventType.KeyDown) addKey(key)
             true
-        }.keepsKeyboardFocus(),
+        }.onFocusChanged { isListening = it.isFocused }.keepsKeyboardFocus(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .weight(1f, fill = false)
                 .heightIn(max = 240.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -441,7 +479,7 @@ private fun ShortcutDialog(
         DialogButtons {
             DialogButton(
                 text = resetLabel,
-                enabled = shortcuts.keysFor(action) != shortcuts.inheritedKeysFor(action),
+                enabled = action in shortcuts.changed || shortcuts.keysFor(action) != shortcuts.inheritedKeysFor(action),
                 onClick = {
                     takenFrom = null
                     onChange { it.withInherited(action) }

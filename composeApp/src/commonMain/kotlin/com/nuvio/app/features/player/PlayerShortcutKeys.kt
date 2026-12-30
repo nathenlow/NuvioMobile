@@ -38,7 +38,6 @@ internal object PlayerShortcutKeys {
         add(NamedKey("center", Key.DirectionCenter, "OK"))
         add(NamedKey("enter", Key.Enter, "Enter"))
         add(NamedKey("escape", Key.Escape, "Esc"))
-        add(NamedKey("tab", Key.Tab, "Tab"))
         add(NamedKey("backspace", Key.Backspace, "Backspace"))
         add(NamedKey("delete", Key.Delete, "Delete"))
         add(NamedKey("insert", Key.Insert, "Insert"))
@@ -87,8 +86,12 @@ internal object PlayerShortcutKeys {
     private val byKey = named.associateBy { it.key }
     private val byId = named.associateBy { it.id }
 
-    /** Keys the system or key combinations need. */
+    /** Compose has no working keys for these on iOS, only their USB codes. */
+    private val iosIds = if (isIos) mapOf(73L to "insert", 99L to "num_dot", 103L to "num_equals") else emptyMap()
+
+    /** Keys that the system, key combinations or moving between buttons need. */
     private val reserved = setOf(
+        Key.Tab,
         Key.Unknown, Key.Back, Key.SystemHome, Key.AppSwitch, Key.Power, Key.Sleep, Key.WakeUp,
         Key.VolumeUp, Key.VolumeDown, Key.VolumeMute,
         Key.ShiftLeft, Key.ShiftRight, Key.CtrlLeft, Key.CtrlRight, Key.AltLeft, Key.AltRight,
@@ -97,6 +100,7 @@ internal object PlayerShortcutKeys {
 
     /** Null for keys that cannot be a shortcut. Keys without a name only work on the platform they were set on. */
     fun idOf(key: Key): String? = byKey[key]?.id
+        ?: iosIds[key.keyCode]
         ?: if (key in reserved) null else "$rawPrefix${key.keyCode}"
 
     fun labelOf(id: String): String = byId[id]?.label
@@ -105,6 +109,8 @@ internal object PlayerShortcutKeys {
 
     fun isKnownId(id: String): Boolean =
         id in byId || (RAW_PREFIXES.any(id::startsWith) && id.substringAfter(':').toLongOrNull() != null)
+
+    fun isGamepadButton(id: String): Boolean = id.startsWith("button_")
 
     private val rawPrefix = if (isIos) "ios:" else "android:"
     private val RAW_PREFIXES = listOf("ios:", "android:")

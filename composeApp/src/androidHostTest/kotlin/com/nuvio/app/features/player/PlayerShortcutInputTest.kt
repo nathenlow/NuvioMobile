@@ -1,14 +1,20 @@
 package com.nuvio.app.features.player
 
 import android.app.Application
+import android.view.MotionEvent
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -16,6 +22,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.test.TestScope
+import kotlinx.serialization.json.JsonObject
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -121,6 +128,75 @@ class PlayerShortcutInputTest {
         assertTrue(calls.isEmpty())
         press(Key.Escape)
         assertEquals("back", calls.last())
+    }
+
+    @Test
+    fun escapeClosesAMenuBeforeTheWatchParty() {
+        runtime.showPartyPanel = true
+        setPlayerContent()
+        press(Key.V)
+        press(Key.Escape)
+        assertFalse(runtime.showSubtitleModal)
+        assertTrue(runtime.showPartyPanel)
+        press(Key.Escape)
+        assertFalse(runtime.showPartyPanel)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun aLongPressPausesWhenItCannotSpeedUp() {
+        runtime.playbackSnapshot = runtime.playbackSnapshot.copy(playbackSpeed = 2f)
+        setPlayerContent()
+        press(Key.Spacebar, holdMs = 1_000L)
+        assertEquals(listOf("pause"), calls)
+    }
+
+    @Test
+    fun aFocusedPanelKeepsTheFocusAndGivesItBack() {
+        val field = FocusRequester()
+        compose.setContent {
+            Box(Modifier.size(100.dp).testTag("player").then(runtime.playerShortcutKeys()))
+            Box(Modifier.onFocusChanged { runtime.isPanelFocused = it.hasFocus }) {
+                if (runtime.showPartyPanel) Box(Modifier.size(10.dp).testTag("field").focusRequester(field).focusable())
+            }
+        }
+        runtime.showPartyPanel = true
+        compose.waitForIdle()
+        compose.runOnIdle { field.requestFocus() }
+        compose.onNodeWithTag("field").assertIsFocused()
+        runtime.showPartyPanel = false
+        compose.waitForIdle()
+        compose.onNodeWithTag("player").assertIsFocused()
+    }
+
+    @Test
+    fun triggersWithoutAButtonArePressedPastHalfway() {
+        val pad = ConnectedShortcutDevice("pad", "Pad")
+        val events = mutableListOf<String>()
+        val triggers = GamepadTriggers { _, key, pressed -> events += "$key $pressed" }
+        for (value in listOf(0.2f, 0.6f, 0.4f, 1f, 0.1f)) {
+            triggers.onMotion(pad) { if (it == MotionEvent.AXIS_GAS) value else 0f }
+        }
+        assertEquals(listOf("button_r2 true", "button_r2 false"), events)
+    }
+
+    @Test
+    fun aSyncWithoutShortcutsKeepsThemAndAResetIsSynced() {
+        val mute = PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "x")
+        PlayerSettingsRepository.updateShortcuts {
+            it.copy(universal = mute, devices = listOf(PlayerShortcutDevice("pad", "Pad")))
+        }
+        val exported = PlayerSettingsStorage.exportToSyncPayload()
+        assertTrue("player_shortcuts" in exported)
+        assertFalse("player_shortcut_devices" in exported)
+        PlayerSettingsStorage.replaceFromSyncPayload(JsonObject(exported - "player_shortcuts"))
+        assertEquals(mute.encode(), PlayerSettingsStorage.loadShortcuts())
+
+        PlayerSettingsRepository.updateShortcuts { it.copy(universal = PlayerShortcuts()) }
+        val reset = PlayerSettingsStorage.exportToSyncPayload()
+        PlayerSettingsStorage.saveShortcuts(mute.encode())
+        PlayerSettingsStorage.replaceFromSyncPayload(reset)
+        assertEquals("", PlayerSettingsStorage.loadShortcuts())
     }
 
     @Test
