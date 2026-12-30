@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.15",
+          "buildVersion": "202",
+          "date": "2026-12-30T20:22:38Z",
+          "localizedDescription": "## Highlights\n\nThis release lets you control the player with a keyboard, remote or gamepad, the way you want.\n\n**Player shortcuts**\n\n- Put 19 player actions on any key or button, under Settings > Playback > Keyboard shortcuts. Among them are next episode, speed up while held, skip intro, mute, subtitles, audio track and lock.\n- A shortcut can be a tap, a hold or a combination, such as Hold B, L1 + A or Shift + N.\n- The universal profile works for every device. Add profiles for specific devices, such as a Bluetooth gamepad, and switch between them with a key.\n- Your keys and profiles sync with your account. Which device uses which profile stays on the phone or tablet.\n- By default, a tap on Space plays or pauses and holding it speeds up. The arrow keys seek and change the volume, as before.\n\n**Good to know**\n\n- Tested with simulated key and button presses, not yet with a real keyboard or gamepad.\n- iPhone and iPad: all connected keyboards count as one device.\n\nThe README now lists everything this fork has that the original Nuvio does not.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.14...v1.0.15\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.15/nuvio-1.0.15-full-release.ipa",
+          "size": 95347816,
+          "sha256": "8766836011672bd9a7c3353a2ccb784366461762f458f4fc614415623cb740ba",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.14",
           "buildVersion": "201",
           "date": "2026-12-30T08:14:25Z",
