@@ -23,6 +23,7 @@ internal actual object DownloadsPlatformDownloader {
     private var appContext: Context? = null
     private var downloadScheduler: AndroidDownloadScheduler? = null
     private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val visibleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun initialize(context: Context) {
         scheduler(context)
@@ -31,10 +32,13 @@ internal actual object DownloadsPlatformDownloader {
 
     /** Android starts downloads only while the app is on screen, so those it refused before start now. */
     fun onAppVisible() {
-        downloadScheduler?.pump()
-        // Android 7 does not tell when a card is back.
-        DownloadsRepository.resumeWaitingForStorage()
-        downloadScheduler?.cleanUpAbandoned()
+        // Not on the main thread, which is about to draw the app: this looks at the storages.
+        visibleScope.launch {
+            downloadScheduler?.pump()
+            // Android 7 does not tell when a card is back.
+            DownloadsRepository.resumeWaitingForStorage()
+            downloadScheduler?.cleanUpAbandoned()
+        }
     }
 
     actual fun onStorageMoveStarted() {

@@ -37,8 +37,11 @@ import platform.UIKit.UIViewController
 import platform.UniformTypeIdentifiers.UTTypeFolder
 import platform.darwin.NSObject
 import platform.posix.fclose
+import platform.posix.fflush
+import platform.posix.fileno
 import platform.posix.fopen
 import platform.posix.fread
+import platform.posix.fsync
 import platform.posix.fwrite
 import platform.posix.memcpy
 
@@ -107,21 +110,20 @@ internal actual object DownloadsDrive {
         }
     }
 
-    /** Deletes a finished video and everything saved with it. */
+    /** Deletes a finished video and everything saved with it. False when the video is still there. */
     fun delete(path: String): Boolean {
         if (rootOf(path) == null) return false
-        // The record goes first, so a part-way delete never leaves a listed video that is gone.
-        var deleted = false
-        (listOf(RECORD_SUFFIX, "", ".part") + SIDE_FOLDERS).forEach { suffix ->
-            val target = path + suffix
-            if (NSFileManager.defaultManager.fileExistsAtPath(target)) {
-                deleted = NSFileManager.defaultManager.removeItemAtPath(target, null) || deleted
-            }
+        // The video goes first: without it the record lists nothing, while a video without a record would
+        // take up room that nobody can see.
+        val files = NSFileManager.defaultManager
+        if (files.fileExistsAtPath(path) && !files.removeItemAtPath(path, null)) return false
+        (listOf(RECORD_SUFFIX, ".part") + SIDE_FOLDERS).forEach { suffix ->
+            if (files.fileExistsAtPath(path + suffix)) files.removeItemAtPath(path + suffix, null)
         }
         _state.update { current ->
             current.copy(items = current.items.filterNot { it.localFileUri?.let(::filePath) == path })
         }
-        return deleted
+        return true
     }
 
     /** Copies the finished video's side folders into the drive, and then its record, which lists it. */
@@ -281,6 +283,8 @@ internal fun copyVideo(source: String, target: String, onBytes: (Long) -> Unit, 
                         onBytes(read.toLong())
                     }
                 }
+                // The original is deleted after this, so the copy has to be on the drive and not on its way there.
+                check(fflush(output) == 0 && fsync(fileno(output)) == 0) { "Could not write the video" }
                 closed = true
                 check(fclose(output) == 0) { "Could not write the video" }
             } finally {

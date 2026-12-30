@@ -19,6 +19,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -38,7 +39,9 @@ import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -74,19 +77,31 @@ fun DownloadStorageSheet(onDismiss: () -> Unit) {
     val driveState by DownloadsDrive.state.collectAsStateWithLifecycle()
     val volumes = remember(driveState.drives) { DownloadsRepository.storageVolumes() }
     var selectedId by remember { mutableStateOf(DownloadsRepository.selectedStorageVolumeId()) }
-    var moveTarget by remember { mutableStateOf<DownloadStorageVolume?>(null) }
+    /** The storage to ask about, with the downloads that could move there. */
+    var moveTarget by remember { mutableStateOf<Pair<DownloadStorageVolume, List<DownloadItem>>?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val dismiss: () -> Unit = {
         scope.launch { dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss) }
     }
-    val counts = remember(downloads.items, selectedId) {
-        volumes.associate { volume ->
-            volume.id to downloads.items.count { DownloadsRepository.storageVolumeIdOf(it) == volume.id }
+    // Finding the files takes long with many downloads on a slow card or drive, so not on the main thread, and
+    // not again for every bit of progress.
+    val placed = downloads.items.map { it.copy(downloadedBytes = 0L, totalBytes = null, updatedAtEpochMs = 0L) }
+    val counts by produceState<Map<String, Int>?>(null, placed, volumes) {
+        value = withContext(Dispatchers.Default) {
+            val held = placed.groupingBy { DownloadsRepository.storageVolumeIdOf(it) }.eachCount()
+            volumes.associate { it.id to (held[it.id] ?: 0) }
         }
     }
-    val outsideSelected = remember(downloads.items, selectedId) {
-        DownloadsRepository.downloadsOutsideStorage(selectedId).size
+    val outsideSelected by produceState(0, placed, selectedId) {
+        value = withContext(Dispatchers.Default) { DownloadsRepository.downloadsOutsideStorage(selectedId).size }
+    }
+    fun offerMove(volume: DownloadStorageVolume) {
+        scope.launch {
+            val outside = withContext(Dispatchers.Default) { DownloadsRepository.downloadsOutsideStorage(volume.id) }
+            // Another one may have been picked meanwhile.
+            if (outside.isNotEmpty() && selectedId == volume.id) moveTarget = volume to outside
+        }
     }
 
     // iOS draws a sheet above dialogs, so the sheet makes way for the question about moving.
@@ -120,9 +135,7 @@ fun DownloadStorageSheet(onDismiss: () -> Unit) {
                         onSelect = { volume ->
                             DownloadsRepository.selectStorageVolume(volume.id)
                             selectedId = volume.id
-                            if (DownloadsRepository.downloadsOutsideStorage(volume.id).isNotEmpty()) {
-                                moveTarget = volume
-                            }
+                            offerMove(volume)
                         },
                     )
                     if (outsideSelected > 0) {
@@ -130,7 +143,7 @@ fun DownloadStorageSheet(onDismiss: () -> Unit) {
                         NuvioBottomSheetActionRow(
                             icon = Icons.Rounded.Download,
                             title = stringResource(Res.string.downloads_storage_move_here),
-                            onClick = { moveTarget = volumes.firstOrNull { it.id == selectedId } },
+                            onClick = { volumes.firstOrNull { it.id == selectedId }?.let(::offerMove) },
                             trailingContent = {
                                 Text(
                                     text = stringResource(Res.string.downloads_storage_move_here_description, outsideSelected),
@@ -145,8 +158,7 @@ fun DownloadStorageSheet(onDismiss: () -> Unit) {
         }
     }
 
-    moveTarget?.let { target ->
-        val outside = remember(target) { DownloadsRepository.downloadsOutsideStorage(target.id) }
+    moveTarget?.let { (target, outside) ->
         val bytes = outside.sumOf { it.totalBytes ?: it.downloadedBytes }
         NuvioStatusModal(
             title = stringResource(Res.string.downloads_storage_move_title),

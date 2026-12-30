@@ -79,6 +79,8 @@ internal actual object DownloadsLiveStatusPlatform {
         return if (base.any { it.id == overlay.id }) base.map { if (it.id == overlay.id) overlay else it } else base + overlay
     }
 
+    // Transfers, moves and the list report from different threads.
+    @Synchronized
     private fun render(items: List<DownloadItem>, live: DownloadItem?) {
         val context = appContext ?: return
         if (!canPostNotifications(context)) return

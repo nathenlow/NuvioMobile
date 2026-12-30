@@ -5,12 +5,28 @@ import android.content.Context
 import android.content.Intent
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.profiles.ProfileStorage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** The buttons of the download notification. They act on the whole queue. */
 class DownloadsNotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         val appContext = context.applicationContext
+        // A long queue takes a while to stop, which this method may not.
+        val pending = goAsync()
+        scope.launch {
+            try {
+                perform(action, appContext)
+            } finally {
+                pending?.finish()
+            }
+        }
+    }
+
+    private fun perform(action: String, appContext: Context) {
         val scheduler = DownloadsPlatformDownloader.scheduler(appContext)
         DownloadsStorage.initialize(appContext)
         DownloadsPlatformDownloader.initialize(appContext)
@@ -62,6 +78,8 @@ class DownloadsNotificationActionReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
         const val actionCancelMove = "com.nuvio.app.downloads.action.CANCEL_MOVE"
         const val actionPauseAll = "com.nuvio.app.downloads.action.PAUSE_ALL"
         const val actionResumeAll = "com.nuvio.app.downloads.action.RESUME_ALL"

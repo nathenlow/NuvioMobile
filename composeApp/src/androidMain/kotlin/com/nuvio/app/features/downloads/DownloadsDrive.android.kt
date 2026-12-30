@@ -43,6 +43,7 @@ internal data class DriveRoot(val uuid: String, val label: String, val tree: Uri
 internal actual object DownloadsDrive {
     private var appContext: Context? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshLane = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private var scanJob: Job? = null
     // Free and total bytes by drive, as last measured.
     private val spaces = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
@@ -58,7 +59,7 @@ internal actual object DownloadsDrive {
         val app = context.applicationContext
         appContext = app
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) = refresh()
+            override fun onReceive(context: Context?, intent: Intent?) = refreshSoon()
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_MEDIA_MOUNTED)
@@ -73,11 +74,16 @@ internal actual object DownloadsDrive {
             app.getSystemService(StorageManager::class.java).registerStorageVolumeCallback(
                 ContextCompat.getMainExecutor(app),
                 object : StorageManager.StorageVolumeCallback() {
-                    override fun onStateChanged(volume: StorageVolume) = refresh()
+                    override fun onStateChanged(volume: StorageVolume) = refreshSoon()
                 },
             )
         }
         refresh()
+    }
+
+    /** For news from the system, which comes on the main thread while the storage may be slow to answer. */
+    private fun refreshSoon() {
+        refreshLane.launch { refresh() }
     }
 
     private fun removableVolumes(context: Context): List<StorageVolume> =
@@ -288,21 +294,27 @@ internal actual object DownloadsDrive {
         folder.write(folder.root, item.fileName + RECORD_SUFFIX, encodeDriveRecord(item).encodeToByteArray())
     }
 
-    /** Deletes a finished video and everything saved with it. */
+    /**
+     * Deletes a finished video and everything saved with it. False when the video is still there, which
+     * then stays listed. Call off the main thread, and [refresh] after the last one.
+     */
     fun delete(context: Context, driveId: String, fileName: String): Boolean {
         val root = root(context, driveId) ?: return false
         val folder = DriveFolder(context, root.tree)
-        var deleted = false
-        // The record goes first, so a part-way delete never leaves a listed video that is gone.
-        (listOf(RECORD_SUFFIX, "", ".part") + SIDE_FOLDERS).forEach { suffix ->
-            folder.find(folder.root, fileName + suffix)?.let { deleted = folder.delete(it.uri) || deleted }
+        // A scan that is under way has read the folder already, and would list the video again.
+        synchronized(this) { scanJob?.cancel() }
+        // The video goes first: without it the record lists nothing, while a video without a record would
+        // take up room that nobody can see.
+        val video = folder.find(folder.root, fileName)
+        if (video != null && !folder.delete(video.uri)) return false
+        (listOf(RECORD_SUFFIX, ".part") + SIDE_FOLDERS).forEach { suffix ->
+            folder.find(folder.root, fileName + suffix)?.let { folder.delete(it.uri) }
         }
         SIDE_FOLDERS.forEach { File(shadowDirectory(context, root.uuid), fileName + it).deleteRecursively() }
         _state.update { current ->
             current.copy(items = current.items.filterNot { it.driveId == driveId && it.fileName == fileName })
         }
-        scope.launch { updateSpace() }
-        return deleted
+        return true
     }
 
     /** Deletes what an unfinished download left on any connected drive. */

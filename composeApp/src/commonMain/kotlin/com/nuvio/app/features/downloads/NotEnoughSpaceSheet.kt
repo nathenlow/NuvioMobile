@@ -17,7 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,6 +32,8 @@ import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -59,6 +63,14 @@ internal fun downloadRoom(volumeId: String): DownloadRoom {
     val volume = volumes.firstOrNull { it.id == volumeId } ?: return DownloadRoom(null, 0L)
     val pending = pendingBytes(DownloadsRepository.uiState.value.items, volumeId, DownloadsRepository::storageBoundFor)
     return DownloadRoom(volume, (volume.freeBytes - pending - DOWNLOAD_SPACE_MARGIN_BYTES).coerceAtLeast(0L))
+}
+
+/** [downloadRoom], kept up to date off the main thread, as it looks at every storage. */
+@Composable
+private fun rememberDownloadRoom(volumeId: String, downloads: DownloadsUiState, drives: DriveState): DownloadRoom = key(volumeId) {
+    produceState(remember { downloadRoom(volumeId) }, downloads.items, downloads.storageRevision, drives) {
+        value = withContext(Dispatchers.Default) { downloadRoom(volumeId) }
+    }.value
 }
 
 /** True when [requests] will not all fit on [storageId]. An unplugged drive cannot be checked. */
@@ -93,7 +105,7 @@ internal fun NotEnoughSpaceSheet(
     }.collectAsStateWithLifecycle()
     val pickDriveFolder = rememberDriveFolderPicker()
 
-    val room = remember(downloads.items, driveState, selectedId) { downloadRoom(selectedId) }
+    val room = rememberDownloadRoom(selectedId, downloads, driveState)
     val sizes = estimateDownloadSizes(requests.map { it.bytes })
     val total = sizes.sum()
     val fitting = countThatFit(sizes, room.free)
@@ -102,7 +114,7 @@ internal fun NotEnoughSpaceSheet(
     val otherId = if (isDriveVolumeId(selectedId)) "internal" else driveState.drives
         // A folder allowed on the selected SD card is the same storage.
         .firstOrNull { selectedId != "volume:" + driveUuid(it.id) }?.id
-    val other = remember(downloads.items, driveState, otherId) { otherId?.let(::downloadRoom) }
+    val other = otherId?.let { rememberDownloadRoom(it, downloads, driveState) }
 
     val watched = remember(downloads.items, progress) {
         downloads.items.filter { !it.isOnDriveLibrary }.groupBy { it.parentMetaId }

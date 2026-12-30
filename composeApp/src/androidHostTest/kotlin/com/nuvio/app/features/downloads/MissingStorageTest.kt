@@ -230,7 +230,11 @@ class MissingStorageTest {
         settle()
         context.connect(true)
         DownloadsDrive.refresh()
-        settle()
+        val deadline = System.currentTimeMillis() + 5_000
+        while (listed("stays").status != DownloadStatus.Downloading && System.currentTimeMillis() < deadline) {
+            settle()
+            Thread.sleep(10)
+        }
         assertEquals(DownloadStatus.Downloading, listed("stays").status)
         assertFalse(listed("stays").waitingForDrive)
     }

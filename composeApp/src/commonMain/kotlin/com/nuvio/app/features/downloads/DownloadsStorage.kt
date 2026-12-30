@@ -16,4 +16,7 @@ internal expect object DownloadsStorage {
     fun saveProfilesPayload(payload: String)
     fun loadStorageVolumeId(): String?
     fun saveStorageVolumeId(value: String)
+    /** The videos still to be deleted, whichever profile they belonged to. */
+    fun loadPendingDeletes(): String?
+    fun savePendingDeletes(payload: String?)
 }

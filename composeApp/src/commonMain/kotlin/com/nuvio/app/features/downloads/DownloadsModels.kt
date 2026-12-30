@@ -105,6 +105,8 @@ data class DownloadsUiState(
     val queuedIds: Set<String> = emptySet(),
     /** Bumped when pictures were saved to the device, so screens showing them read them again. */
     val artworkRevision: Int = 0,
+    /** Bumped when deleted videos are gone from the storage, so screens showing the free space read it again. */
+    val storageRevision: Int = 0,
 ) {
     val activeItems: List<DownloadItem>
         get() = items.filter { it.status != DownloadStatus.Completed }
