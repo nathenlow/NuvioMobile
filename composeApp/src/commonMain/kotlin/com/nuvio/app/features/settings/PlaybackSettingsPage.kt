@@ -39,6 +39,7 @@ internal fun LazyListScope.playbackSettingsContent(
             SettingsPage.PlaybackUpNext -> PlaybackUpNextSettings(isTablet, settings)
             SettingsPage.PlaybackSkipSegments -> PlaybackSkipSettings(isTablet, settings)
             SettingsPage.PlaybackInterface -> PlaybackInterfaceSettings(isTablet, settings)
+            SettingsPage.PlaybackShortcuts -> PlaybackShortcutSettings(isTablet, settings.shortcuts)
             SettingsPage.PlaybackAudio -> PlaybackAudioSettings(isTablet, settings)
             SettingsPage.PlaybackSubtitles -> PlaybackSubtitleSettings(isTablet, settings)
             SettingsPage.PlaybackVideo -> PlaybackVideoSettings(isTablet, settings)

@@ -65,11 +65,16 @@ internal fun PlayerScreenRuntime.lockPlayerControls() {
     gestureFeedback = null
     liveGestureFeedback = null
     renderedGestureFeedback = null
+    showPartyPanel = false
+    closePanels()
+}
+
+/** Closes every panel except the watch party, which can stay open next to the video. */
+internal fun PlayerScreenRuntime.closePanels() {
     showAudioModal = false
     showSubtitleModal = false
     showVideoSettingsModal = false
     showStreamInfo = false
-    showPartyPanel = false
     showSourcesPanel = false
     showEpisodesPanel = false
     showChaptersPanel = false
@@ -154,14 +159,6 @@ internal fun PlayerScreenRuntime.showVolumeFeedback(level: PlayerAudioLevel) {
             level = if (level.isMuted) 0f else level.fraction.coerceIn(0f, 1f),
         ),
     )
-}
-
-internal const val PlayerKeyVolumeStep = 1f / 15f
-
-internal fun PlayerScreenRuntime.changeVolumeBy(delta: Float) {
-    val controller = gestureController ?: return
-    val current = controller.currentVolume()?.fraction ?: return
-    controller.setVolume(current + delta)?.let(::showVolumeFeedback)
 }
 
 internal fun PlayerScreenRuntime.togglePlayback() {
@@ -291,8 +288,9 @@ internal fun PlayerScreenRuntime.cyclePlaybackSpeed() {
     controlsVisible = true
 }
 
-internal fun PlayerScreenRuntime.activateHoldToSpeed() {
-    if (!playerSettingsUiState.holdToSpeedEnabled) return
+/** The setting only turns off the touch gesture; a key is turned off by removing its shortcut. */
+internal fun PlayerScreenRuntime.activateHoldToSpeed(fromKey: Boolean = false) {
+    if (!fromKey && !playerSettingsUiState.holdToSpeedEnabled) return
     if (isPartySynced) return
     val controller = playerController ?: return
     if (speedBoostRestoreSpeed != null) return
@@ -356,7 +354,7 @@ internal fun PlayerScreenRuntime.rememberSurfaceGestureCallbacks(): PlayerSurfac
     return PlayerSurfaceGestureCallbacks(
         onSurfaceTap = onSurfaceTap,
         onSurfaceDoubleTap = onSurfaceDoubleTap,
-        activateHoldToSpeed = rememberUpdatedState(::activateHoldToSpeed),
+        activateHoldToSpeed = rememberUpdatedState { activateHoldToSpeed() },
         deactivateHoldToSpeed = rememberUpdatedState(::deactivateHoldToSpeed),
         showHorizontalSeekPreview = rememberUpdatedState(::showHorizontalSeekPreview),
         showBrightnessFeedback = rememberUpdatedState(::showBrightnessFeedback),

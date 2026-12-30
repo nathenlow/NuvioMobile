@@ -13,6 +13,7 @@ internal enum class PlaybackSection(
     UpNext(SettingsPage.PlaybackUpNext, Res.string.settings_playback_page_up_next_description),
     SkipSegments(SettingsPage.PlaybackSkipSegments, Res.string.settings_playback_page_skip_description),
     Interface(SettingsPage.PlaybackInterface, Res.string.settings_playback_page_interface_description),
+    Shortcuts(SettingsPage.PlaybackShortcuts, Res.string.settings_playback_page_shortcuts_description),
     Audio(SettingsPage.PlaybackAudio, Res.string.settings_playback_page_audio_description),
     Subtitles(SettingsPage.PlaybackSubtitles, Res.string.settings_playback_page_subtitles_description),
     Video(SettingsPage.PlaybackVideo, Res.string.settings_playback_page_video_description),
