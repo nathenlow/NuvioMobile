@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.0.14",
+          "buildVersion": "201",
+          "date": "2026-12-30T08:14:25Z",
+          "localizedDescription": "## Highlights\n\nThis release fixes a crash when deleting downloads, mostly with a USB drive.\n\n**Downloads**\n\n- Deleting watched episodes no longer freezes or closes the app. They leave the list at once and the files are deleted in the background, also after the app was closed or the drive was pulled.\n- Moving downloads from a USB drive no longer freezes the app, and cancelling a move late no longer leaves a video that won't play.\n- Android: a move carries on when the system does not let it run in the foreground.\n- iPhone: the same video can no longer be moved twice at once, which could delete both copies.\n- Android: finishing a download, plugging in or pulling a drive, and opening the storage list no longer hold up the app.\n- Starting a downloaded video no longer waits up to 10 seconds for a sleeping USB drive.\n\n**Full Changelog**: https://github.com/nathenlow/NuvioMobile/compare/v1.0.13...v1.0.14\n",
+          "downloadURL": "https://github.com/nathenlow/NuvioMobile/releases/download/v1.0.14/nuvio-1.0.14-full-release.ipa",
+          "size": 95164229,
+          "sha256": "5c664b68ff2422029139ab272bf73cd166a7465470303034e4db2d43aba2a2b7",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.13",
           "buildVersion": "200",
           "date": "2026-12-28T11:34:39Z",
