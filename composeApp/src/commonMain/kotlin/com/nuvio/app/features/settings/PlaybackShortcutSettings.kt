@@ -1,6 +1,5 @@
 package com.nuvio.app.features.settings
 
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,8 +25,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -49,6 +46,7 @@ import com.nuvio.app.features.player.PlayerShortcutDevice
 import com.nuvio.app.features.player.PlayerShortcutKeys
 import com.nuvio.app.features.player.PlayerShortcutProfile
 import com.nuvio.app.features.player.PlayerShortcutSetup
+import com.nuvio.app.features.player.keepsKeyboardFocus
 import com.nuvio.app.features.player.PlayerShortcuts
 import com.nuvio.app.features.player.rememberConnectedShortcutDevices
 import nuvio.composeapp.generated.resources.*
@@ -361,9 +359,7 @@ private fun ShortcutDialog(
     onDismiss: () -> Unit,
 ) {
     val tokens = MaterialTheme.nuvio
-    val focusRequester = remember { FocusRequester() }
     var takenFrom by remember { mutableStateOf<Pair<String, PlayerShortcutAction>?>(null) }
-    LaunchedEffect(focusRequester) { focusRequester.requestFocus() }
     fun addKey(key: String) {
         if (key in shortcuts.keysFor(action)) return
         takenFrom = shortcuts.conflictFor(action, key)?.let { key to it }
@@ -380,14 +376,12 @@ private fun ShortcutDialog(
             val key = PlayerShortcutKeys.idOf(event.key) ?: return@onPreviewKeyEvent false
             if (event.type == KeyEventType.KeyDown) addKey(key)
             true
-        },
+        }.keepsKeyboardFocus(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 240.dp)
-                .focusRequester(focusRequester)
-                .focusable()
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

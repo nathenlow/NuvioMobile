@@ -6,8 +6,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -26,7 +24,7 @@ import org.jetbrains.compose.resources.getString
 private const val VOLUME_STEP = 1f / 15f
 private const val VOLUME_AFTER_UNMUTE = 0.3f
 
-/** Listens for the player shortcuts. Must come before the modifier that makes the player focusable. */
+/** Makes the player focusable and listens for its shortcuts. */
 @Composable
 internal fun PlayerScreenRuntime.playerShortcutKeys(): Modifier {
     val runtime = this
@@ -47,18 +45,15 @@ internal fun PlayerScreenRuntime.playerShortcutKeys(): Modifier {
     GamepadButtons { device, key, pressed ->
         if (pressed) handler.onKeyDown(key, device.id) else handler.onKeyUp(key, device.id)
     }
-    val focusRequester = remember { FocusRequester() }
-    // A panel or its text fields may have taken the focus.
-    LaunchedEffect(isPanelOpen) {
-        if (!isPanelOpen) focusRequester.requestFocus()
-    }
+    ReceiveKeyPresses(active = !isPanelOpen)
     DisposableEffect(handler) {
         onDispose { handler.release() }
     }
     return Modifier
         .onFocusChanged { if (!it.hasFocus) handler.release() }
         .onKeyEvent { handler.onKeyEvent(it) }
-        .focusRequester(focusRequester)
+        // An open panel or its text fields may need the focus.
+        .keepsKeyboardFocus(active = !isPanelOpen)
 }
 
 internal fun PlayerShortcutKeyHandler.onKeyEvent(event: KeyEvent): Boolean {

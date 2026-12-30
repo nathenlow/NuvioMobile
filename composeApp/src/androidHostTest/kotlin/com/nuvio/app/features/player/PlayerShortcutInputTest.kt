@@ -1,7 +1,6 @@
 package com.nuvio.app.features.player
 
 import android.app.Application
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
@@ -63,7 +62,7 @@ class PlayerShortcutInputTest {
     fun clearState() = PlayerSettingsRepository.clearLocalState()
 
     private fun setPlayerContent() = compose.setContent {
-        Box(Modifier.size(100.dp).testTag("player").then(runtime.playerShortcutKeys()).focusable())
+        Box(Modifier.size(100.dp).testTag("player").then(runtime.playerShortcutKeys()))
     }
 
     private fun press(key: Key, holdMs: Long = 50L) {

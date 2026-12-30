@@ -74,10 +74,13 @@ class PlaybackShortcutSettingsTest {
         assertEquals(listOf("n", "num6", "space", "escape"), saved().universal.keysFor(PlayerShortcutAction.NextEpisode))
         assertEquals(emptyList(), saved().universal.keysFor(PlayerShortcutAction.PlayPause))
 
+        // Pressing a button in the dialog must not stop it from listening.
+        compose.onNodeWithContentDescription("Remove Num 6").performClick()
+        press(Key.NumPad6)
         compose.onNodeWithContentDescription("Remove N").performClick()
-        assertEquals(listOf("num6", "space", "escape"), saved().universal.keysFor(PlayerShortcutAction.NextEpisode))
+        assertEquals(listOf("space", "escape", "num6"), saved().universal.keysFor(PlayerShortcutAction.NextEpisode))
         compose.onNodeWithText("Done").performClick()
-        compose.onNodeWithText("Num 6, Space, Esc").assertIsDisplayed()
+        compose.onNodeWithText("Space, Esc, Num 6").assertIsDisplayed()
 
         compose.onNodeWithText("Reset all shortcuts").performScrollTo().performClick()
         compose.waitForIdle()
