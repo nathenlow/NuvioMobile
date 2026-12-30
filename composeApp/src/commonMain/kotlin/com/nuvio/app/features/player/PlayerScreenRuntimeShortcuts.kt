@@ -51,12 +51,16 @@ internal fun PlayerScreenRuntime.playerShortcutKeys(): Modifier {
     }
     return Modifier
         .onFocusChanged { if (!it.hasFocus) handler.release() }
-        .onKeyEvent { handler.onKeyEvent(it) }
+        .onKeyEvent { event ->
+            event.shortcutDevice()?.let { PlayerSettingsRepository.rememberShortcutDevices(listOf(it)) }
+            handler.onKeyEvent(event)
+        }
         // An open panel or its text fields may need the focus.
         .keepsKeyboardFocus(active = !isPanelOpen)
 }
 
 internal fun PlayerShortcutKeyHandler.onKeyEvent(event: KeyEvent): Boolean {
+    if (event.repeatsGamepadButton()) return true
     val key = PlayerShortcutKeys.idOf(event.key) ?: return false
     val deviceId = event.shortcutDevice()?.id
     return when (event.type) {

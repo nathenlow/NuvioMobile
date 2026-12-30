@@ -13,6 +13,9 @@ internal expect fun rememberConnectedShortcutDevices(): List<ConnectedShortcutDe
 /** The device a key was pressed on. Null when it cannot have its own profile, such as the on-screen keyboard. */
 internal expect fun KeyEvent.shortcutDevice(): ConnectedShortcutDevice?
 
+/** True for a key press that only repeats what [GamepadButtons] reports. */
+internal expect fun KeyEvent.repeatsGamepadButton(): Boolean
+
 /**
  * Reports gamepad buttons on platforms that do not send them as key events. Only the last one in the
  * composition gets them.

@@ -37,6 +37,8 @@ internal actual fun rememberConnectedShortcutDevices(): List<ConnectedShortcutDe
 
 internal actual fun KeyEvent.shortcutDevice(): ConnectedShortcutDevice? = nativeKeyEvent.device?.toShortcutDevice()
 
+internal actual fun KeyEvent.repeatsGamepadButton(): Boolean = false
+
 /** Android sends gamepad buttons as key events. */
 @Composable
 internal actual fun GamepadButtons(onButton: (device: ConnectedShortcutDevice, key: String, pressed: Boolean) -> Unit) = Unit

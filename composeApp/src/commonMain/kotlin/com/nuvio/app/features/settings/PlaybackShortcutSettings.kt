@@ -49,6 +49,8 @@ import com.nuvio.app.features.player.PlayerShortcutSetup
 import com.nuvio.app.features.player.keepsKeyboardFocus
 import com.nuvio.app.features.player.PlayerShortcuts
 import com.nuvio.app.features.player.rememberConnectedShortcutDevices
+import com.nuvio.app.features.player.repeatsGamepadButton
+import com.nuvio.app.features.player.shortcutDevice
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -135,7 +137,13 @@ internal fun PlaybackShortcutSettings(
             resetLabel = stringResource(
                 if (profile == null) Res.string.action_reset else Res.string.player_shortcut_use_universal,
             ),
-            onChange = { PlayerSettingsRepository.setShortcuts(setup.withShortcuts(profile?.id, it)) },
+            onChange = { change ->
+                // Two keys can arrive before the page shows the first one.
+                val latest = PlayerSettingsRepository.uiState.value.shortcuts
+                PlayerSettingsRepository.setShortcuts(
+                    latest.withShortcuts(profile?.id, change(latest.shortcutsOf(profile?.id))),
+                )
+            },
             onDismiss = dismiss,
         )
         is ShortcutSettingsDialog.Device -> setup.device(open.id)?.let { device ->
@@ -355,15 +363,15 @@ private fun ShortcutDialog(
     action: PlayerShortcutAction,
     shortcuts: PlayerShortcuts,
     resetLabel: String,
-    onChange: (PlayerShortcuts) -> Unit,
+    onChange: ((PlayerShortcuts) -> PlayerShortcuts) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val tokens = MaterialTheme.nuvio
     var takenFrom by remember { mutableStateOf<Pair<String, PlayerShortcutAction>?>(null) }
-    fun addKey(key: String) {
-        if (key in shortcuts.keysFor(action)) return
-        takenFrom = shortcuts.conflictFor(action, key)?.let { key to it }
-        onChange(shortcuts.withKey(action, key))
+    fun addKey(key: String) = onChange { latest ->
+        if (key in latest.keysFor(action)) return@onChange latest
+        takenFrom = latest.conflictFor(action, key)?.let { key to it }
+        latest.withKey(action, key)
     }
     GamepadButtons { _, key, pressed -> if (pressed) addKey(key) }
 
@@ -373,7 +381,9 @@ private fun ShortcutDialog(
         message = stringResource(Res.string.player_shortcut_press_key),
         // Comes before the buttons and the dialog itself, so that Enter, Space and Esc can be shortcuts too.
         modifier = Modifier.onPreviewKeyEvent { event ->
+            if (event.repeatsGamepadButton()) return@onPreviewKeyEvent true
             val key = PlayerShortcutKeys.idOf(event.key) ?: return@onPreviewKeyEvent false
+            event.shortcutDevice()?.let { PlayerSettingsRepository.rememberShortcutDevices(listOf(it)) }
             if (event.type == KeyEventType.KeyDown) addKey(key)
             true
         }.keepsKeyboardFocus(),
@@ -405,7 +415,7 @@ private fun ShortcutDialog(
                     IconButton(
                         onClick = {
                             takenFrom = null
-                            onChange(shortcuts.withoutKey(action, key))
+                            onChange { it.withoutKey(action, key) }
                         },
                     ) {
                         Icon(
@@ -434,7 +444,7 @@ private fun ShortcutDialog(
                 enabled = shortcuts.keysFor(action) != shortcuts.inheritedKeysFor(action),
                 onClick = {
                     takenFrom = null
-                    onChange(shortcuts.withInherited(action))
+                    onChange { it.withInherited(action) }
                 },
             )
             DialogButton(

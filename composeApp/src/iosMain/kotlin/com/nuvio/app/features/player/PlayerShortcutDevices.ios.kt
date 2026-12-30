@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.uikit.uikitEventOrNull
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.GameController.GCController
@@ -61,6 +62,12 @@ internal actual fun rememberConnectedShortcutDevices(): List<ConnectedShortcutDe
 }
 
 internal actual fun KeyEvent.shortcutDevice(): ConnectedShortcutDevice? = anyKeyboard
+
+/** iOS also sends some gamepad buttons, such as B and X, as presses without a keyboard key. */
+internal actual fun KeyEvent.repeatsGamepadButton(): Boolean {
+    val press = uikitEventOrNull ?: return false
+    return press.key == null && gamepads().isNotEmpty()
+}
 
 @Composable
 internal actual fun GamepadButtons(onButton: (device: ConnectedShortcutDevice, key: String, pressed: Boolean) -> Unit) {
