@@ -188,7 +188,10 @@ internal class PlayerShortcutKeyHandler(
     }
 }
 
-/** Hears which shortcut is pressed when one is being chosen: a tap, a hold or a combination. */
+/**
+ * Hears which shortcut is pressed when one is being chosen: a tap, a hold or a combination. Waits for the
+ * release, because a key that is held may still become part of a combination.
+ */
 internal class PlayerShortcutRecorder(
     private val scope: CoroutineScope,
     private val onRecorded: (PlayerShortcutTrigger) -> Unit,
@@ -206,24 +209,21 @@ internal class PlayerShortcutRecorder(
         holdJob?.cancel()
         holdJob = scope.launch {
             delay(PlayerShortcutKeyHandler.HOLD_DELAY_MS)
-            record(trigger.copy(isHold = true))
+            pressed = trigger.copy(isHold = true)
         }
     }
 
     fun onKeyUp(key: String, deviceId: String?) {
         if (!keysDown.remove(deviceId to key)) return
-        pressed?.takeIf { it.key == key }?.let(::record)
+        val trigger = pressed?.takeIf { it.key == key } ?: return
+        pressed = null
+        holdJob?.cancel()
+        onRecorded(trigger)
     }
 
     fun reset() {
         keysDown.clear()
         pressed = null
         holdJob?.cancel()
-    }
-
-    private fun record(trigger: PlayerShortcutTrigger) {
-        pressed = null
-        holdJob?.cancel()
-        onRecorded(trigger)
     }
 }

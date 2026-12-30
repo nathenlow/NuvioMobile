@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -412,8 +413,10 @@ private fun ShortcutDialog(
 ) {
     val tokens = MaterialTheme.nuvio
     var takenFrom by remember { mutableStateOf<Pair<String, PlayerShortcutAction>?>(null) }
+    var addedKey by remember { mutableStateOf<String?>(null) }
     fun addKey(key: String) = onChange { latest ->
         if (key in latest.keysFor(action)) return@onChange latest
+        addedKey = key
         takenFrom = latest.conflictFor(action, key)?.let { key to it }
         latest.withKey(action, key)
     }
@@ -447,15 +450,22 @@ private fun ShortcutDialog(
             if (!isListening) recorder.reset()
         }.keepsKeyboardFocus(),
     ) {
+        val keys = shortcuts.keysFor(action)
+        val scrollState = rememberScrollState()
+        LaunchedEffect(keys) {
+            if (addedKey == null || keys.lastOrNull() != addedKey) return@LaunchedEffect
+            // The list knows its new height after a frame.
+            withFrameNanos {}
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
                 .heightIn(max = 240.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            val keys = shortcuts.keysFor(action)
             if (keys.isEmpty()) {
                 Text(
                     text = stringResource(Res.string.player_shortcut_not_set),

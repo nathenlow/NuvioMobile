@@ -104,6 +104,14 @@ class PlaybackShortcutSettingsTest {
     }
 
     @Test
+    fun aNewKeyIsScrolledIntoView() {
+        showPage()
+        compose.onNodeWithText("Next episode").performScrollTo().performClick()
+        for (key in listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven)) press(key)
+        compose.onNodeWithContentDescription("Remove 7").assertIsDisplayed()
+    }
+
+    @Test
     fun theKeyDialogCanBeLeftWithTheKeyboard() {
         showPage()
         compose.onNodeWithText("Next episode").performScrollTo().performClick()

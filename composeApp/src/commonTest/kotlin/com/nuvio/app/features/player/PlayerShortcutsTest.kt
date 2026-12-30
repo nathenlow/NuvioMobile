@@ -216,6 +216,8 @@ class PlayerShortcutsTest {
         recorder.onKeyDown("button_b", "pad")
         recorder.onKeyUp("button_b", "pad")
         recorder.onKeyDown("button_l1", "pad")
+        // Holding the first button for long is not a shortcut of its own.
+        advanceTimeBy(PlayerShortcutKeyHandler.HOLD_DELAY_MS + 1)
         recorder.onKeyDown("button_a", "pad")
         recorder.onKeyUp("button_a", "pad")
         recorder.onKeyUp("button_l1", "pad")
