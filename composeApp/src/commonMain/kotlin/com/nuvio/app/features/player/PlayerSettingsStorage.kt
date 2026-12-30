@@ -33,6 +33,16 @@ internal expect object PlayerSettingsStorage {
     fun saveHoldToSpeedValue(speed: Float)
     fun loadTouchGesturesEnabled(): Boolean?
     fun saveTouchGesturesEnabled(enabled: Boolean)
+    /**
+     * Blank once reset, null when never changed. A reset is synced as blank, because an older app version
+     * leaves the shortcuts out, and that must not delete them.
+     */
+    fun loadShortcuts(): String?
+    fun saveShortcuts(shortcuts: String)
+    fun loadShortcutProfiles(): String?
+    fun saveShortcutProfiles(profiles: String)
+    fun loadShortcutDevices(): String?
+    fun saveShortcutDevices(devices: String)
     fun loadRememberBrightness(): Boolean?
     fun saveRememberBrightness(enabled: Boolean)
     fun loadExternalPlayerEnabled(): Boolean?

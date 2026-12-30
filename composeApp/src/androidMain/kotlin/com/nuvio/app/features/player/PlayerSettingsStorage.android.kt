@@ -30,6 +30,10 @@ actual object PlayerSettingsStorage {
     private const val holdToSpeedEnabledKey = "hold_to_speed_enabled"
     private const val holdToSpeedValueKey = "hold_to_speed_value"
     private const val touchGesturesEnabledKey = "touch_gestures_enabled"
+    private const val shortcutsKey = "player_shortcuts"
+    private const val shortcutProfilesKey = "player_shortcut_profiles"
+    // Not synced: another phone or tablet has other devices.
+    private const val shortcutDevicesKey = "player_shortcut_devices"
     private const val rememberBrightnessKey = "remember_brightness"
     private const val externalPlayerEnabledKey = "external_player_enabled"
     private const val externalPlayerForwardSubtitlesKey = "external_player_forward_subtitles"
@@ -387,6 +391,27 @@ actual object PlayerSettingsStorage {
             ?.edit()
             ?.putBoolean(ProfileScopedKey.of(touchGesturesEnabledKey), enabled)
             ?.apply()
+    }
+
+    actual fun loadShortcuts(): String? =
+        preferences?.getString(ProfileScopedKey.of(shortcutsKey), null)
+
+    actual fun saveShortcuts(shortcuts: String) {
+        preferences?.edit()?.putString(ProfileScopedKey.of(shortcutsKey), shortcuts)?.apply()
+    }
+
+    actual fun loadShortcutProfiles(): String? =
+        preferences?.getString(ProfileScopedKey.of(shortcutProfilesKey), null)
+
+    actual fun saveShortcutProfiles(profiles: String) {
+        preferences?.edit()?.putString(ProfileScopedKey.of(shortcutProfilesKey), profiles)?.apply()
+    }
+
+    actual fun loadShortcutDevices(): String? =
+        preferences?.getString(ProfileScopedKey.of(shortcutDevicesKey), null)
+
+    actual fun saveShortcutDevices(devices: String) {
+        preferences?.edit()?.putString(ProfileScopedKey.of(shortcutDevicesKey), devices)?.apply()
     }
 
     actual fun loadRememberBrightness(): Boolean? =
@@ -1667,6 +1692,8 @@ actual object PlayerSettingsStorage {
         loadHoldToSpeedEnabled()?.let { put(holdToSpeedEnabledKey, encodeSyncBoolean(it)) }
         loadHoldToSpeedValue()?.let { put(holdToSpeedValueKey, encodeSyncFloat(it)) }
         loadTouchGesturesEnabled()?.let { put(touchGesturesEnabledKey, encodeSyncBoolean(it)) }
+        loadShortcuts()?.let { put(shortcutsKey, encodeSyncString(it)) }
+        loadShortcutProfiles()?.let { put(shortcutProfilesKey, encodeSyncString(it)) }
         loadRememberBrightness()?.let { put(rememberBrightnessKey, encodeSyncBoolean(it)) }
         loadExternalPlayerEnabled()?.let { put(externalPlayerEnabledKey, encodeSyncBoolean(it)) }
         loadExternalPlayerForwardSubtitles()?.let { put(externalPlayerForwardSubtitlesKey, encodeSyncBoolean(it)) }
@@ -1776,6 +1803,9 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(holdToSpeedEnabledKey)?.let(::saveHoldToSpeedEnabled)
         payload.decodeSyncFloat(holdToSpeedValueKey)?.let(::saveHoldToSpeedValue)
         payload.decodeSyncBoolean(touchGesturesEnabledKey)?.let(::saveTouchGesturesEnabled)
+        // Not in syncKeys: an older app version leaves these out, which must not delete them.
+        payload.decodeSyncString(shortcutsKey)?.let(::saveShortcuts)
+        payload.decodeSyncString(shortcutProfilesKey)?.let(::saveShortcutProfiles)
         payload.decodeSyncBoolean(rememberBrightnessKey)?.let(::saveRememberBrightness)
         payload.decodeSyncBoolean(externalPlayerEnabledKey)?.let(::saveExternalPlayerEnabled)
         payload.decodeSyncBoolean(externalPlayerForwardSubtitlesKey)?.let(::saveExternalPlayerForwardSubtitles)

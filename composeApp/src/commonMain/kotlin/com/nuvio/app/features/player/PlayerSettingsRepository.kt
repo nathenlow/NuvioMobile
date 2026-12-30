@@ -42,6 +42,7 @@ data class PlayerSettingsUiState(
     val holdToSpeedEnabled: Boolean = true,
     val holdToSpeedValue: Float = 2f,
     val touchGesturesEnabled: Boolean = true,
+    val shortcuts: PlayerShortcutSetup = PlayerShortcutSetup(),
     val rememberBrightness: Boolean = false,
     val externalPlayerEnabled: Boolean = false,
     val externalPlayerForwardSubtitles: Boolean = false,
@@ -162,6 +163,7 @@ object PlayerSettingsRepository {
     private var holdToSpeedEnabled = true
     private var holdToSpeedValue = 2f
     private var touchGesturesEnabled = true
+    private var shortcuts = PlayerShortcutSetup()
     private var rememberBrightness = false
     private var externalPlayerEnabled = false
     private var externalPlayerForwardSubtitles = false
@@ -269,6 +271,7 @@ object PlayerSettingsRepository {
         holdToSpeedEnabled = true
         holdToSpeedValue = 2f
         touchGesturesEnabled = true
+        shortcuts = PlayerShortcutSetup()
         rememberBrightness = false
         externalPlayerEnabled = false
         externalPlayerForwardSubtitles = false
@@ -372,6 +375,11 @@ object PlayerSettingsRepository {
         holdToSpeedEnabled = PlayerSettingsStorage.loadHoldToSpeedEnabled() ?: true
         holdToSpeedValue = PlayerSettingsStorage.loadHoldToSpeedValue() ?: 2f
         touchGesturesEnabled = PlayerSettingsStorage.loadTouchGesturesEnabled() ?: true
+        shortcuts = PlayerShortcutSetup.decode(
+            universal = PlayerSettingsStorage.loadShortcuts(),
+            profiles = PlayerSettingsStorage.loadShortcutProfiles(),
+            devices = PlayerSettingsStorage.loadShortcutDevices(),
+        )
         rememberBrightness = PlayerSettingsStorage.loadRememberBrightness() ?: false
         externalPlayerEnabled = PlayerSettingsStorage.loadExternalPlayerEnabled() ?: false
         externalPlayerForwardSubtitles = PlayerSettingsStorage.loadExternalPlayerForwardSubtitles() ?: false
@@ -628,6 +636,22 @@ object PlayerSettingsRepository {
         publish()
         PlayerSettingsStorage.saveTouchGesturesEnabled(enabled)
     }
+
+    /** Starts from the latest setup, which a sync or another device may have changed since it was shown. */
+    fun updateShortcuts(change: (PlayerShortcutSetup) -> PlayerShortcutSetup) {
+        ensureLoaded()
+        val previous = shortcuts
+        val value = change(previous)
+        if (previous == value) return
+        shortcuts = value
+        publish()
+        if (previous.universal != value.universal) PlayerSettingsStorage.saveShortcuts(value.universal.encode())
+        if (previous.profiles != value.profiles) PlayerSettingsStorage.saveShortcutProfiles(value.encodeProfiles())
+        if (previous.devices != value.devices) PlayerSettingsStorage.saveShortcutDevices(value.encodeDevices())
+    }
+
+    fun rememberShortcutDevices(devices: List<ConnectedShortcutDevice>) =
+        updateShortcuts { it.withSeenDevices(devices) }
 
     fun setRememberBrightness(enabled: Boolean) {
         ensureLoaded()
@@ -1468,6 +1492,7 @@ object PlayerSettingsRepository {
             holdToSpeedEnabled = holdToSpeedEnabled,
             holdToSpeedValue = holdToSpeedValue,
             touchGesturesEnabled = touchGesturesEnabled,
+            shortcuts = shortcuts,
             rememberBrightness = rememberBrightness,
             externalPlayerEnabled = externalPlayerEnabled,
             externalPlayerForwardSubtitles = externalPlayerForwardSubtitles,

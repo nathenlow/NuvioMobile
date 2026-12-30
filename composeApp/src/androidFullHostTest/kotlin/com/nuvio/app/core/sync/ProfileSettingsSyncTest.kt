@@ -1,5 +1,6 @@
 package com.nuvio.app.core.sync
 
+import android.content.Context
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.network.ServerCapabilities
@@ -7,6 +8,10 @@ import com.nuvio.app.core.network.ServerConfiguration
 import com.nuvio.app.core.network.ServerConfigurationRepository
 import com.nuvio.app.core.network.ServerConfigurationStorage
 import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.player.PlayerSettingsStorage
+import com.nuvio.app.features.player.PlayerShortcutAction
+import com.nuvio.app.features.player.PlayerShortcuts
 import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.features.settings.ThemeSettingsStorage
 import com.russhwolf.settings.SettingsInitializer
@@ -47,6 +52,9 @@ class ProfileSettingsSyncTest {
         val context = RuntimeEnvironment.getApplication()
         SettingsInitializer().create(context)
         ThemeSettingsStorage.initialize(context)
+        context.getSharedPreferences("nuvio_player_settings", Context.MODE_PRIVATE).edit().clear().commit()
+        PlayerSettingsStorage.initialize(context)
+        PlayerSettingsRepository.onProfileChanged()
         SyncMarkerStorage.initialize(context)
         SyncClientIdentityStorage.initialize(context)
         ServerConfigurationStorage.initialize(context)
@@ -80,6 +88,7 @@ class ProfileSettingsSyncTest {
     @After
     fun tearDown(): Unit = runBlocking {
         ThemeSettingsRepository.setAmoled(false)
+        PlayerSettingsRepository.clearLocalState()
         authState.value = authStateBefore
         SupabaseProvider.reset()
         ServerConfigurationRepository.useOfficial()
@@ -108,6 +117,19 @@ class ProfileSettingsSyncTest {
         assertEquals(listOf("sync_pull_profile_settings_blob"), calls.toList())
         assertFalse(ThemeSettingsRepository.amoledEnabled.value)
         assertEquals(DocumentSyncMarker(syncedUserId = USER), load())
+    }
+
+    @Test
+    fun shortcutsThatAnOlderVersionLeftOutArePutBack(): Unit = runBlocking {
+        val shortcuts = PlayerShortcuts().withKey(PlayerShortcutAction.Mute, "x")
+        PlayerSettingsRepository.updateShortcuts { it.copy(universal = shortcuts) }
+        save(DocumentSyncMarker(syncedUserId = USER))
+        respond("""[{"profile_id":1,"settings_json":{"version":4,"features":{}}}]""")
+
+        assertTrue(ProfileSettingsSync.pull(1))
+
+        assertEquals(listOf("sync_pull_profile_settings_blob", "sync_push_profile_settings_blob"), calls.toList())
+        assertEquals(shortcuts, PlayerSettingsRepository.uiState.value.shortcuts.universal)
     }
 
     @Test

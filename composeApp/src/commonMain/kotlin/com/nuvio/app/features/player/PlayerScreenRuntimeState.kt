@@ -185,6 +185,7 @@ internal class PlayerScreenRuntime(
     var accumulatedSeekState by mutableStateOf<PlayerAccumulatedSeekState?>(null)
     var initialLoadCompleted by mutableStateOf(false)
     var speedBoostRestoreSpeed by mutableStateOf<Float?>(null)
+    var isSpeedBoostFromKey = false
     var isHoldToSpeedGestureActive by mutableStateOf(false)
     var initialSeekApplied by mutableStateOf(
         initialPositionMs <= 0L && ((initialProgressFraction ?: 0f) <= 0f),
@@ -282,9 +283,12 @@ internal class PlayerScreenRuntime(
     var showStreamInfo by mutableStateOf(false)
     var showPartyPanel by mutableStateOf(false)
     var showPartyChat by mutableStateOf(false)
-    val isPanelOpen: Boolean
+    val isPanelOpen: Boolean get() = showPartyPanel || isMenuOpen
+    val isMenuOpen: Boolean
         get() = showAudioModal || showSubtitleModal || showVideoSettingsModal || showStreamInfo ||
-            showPartyPanel || showSourcesPanel || showEpisodesPanel || showSubmitIntroModal
+            showSourcesPanel || showEpisodesPanel || showSubmitIntroModal
+    /** The watch party or a panel, next to or on top of the player, has the keyboard focus. */
+    var isPanelFocused by mutableStateOf(false)
     var partyBehind by mutableStateOf(false)
     var partyBehindMs by mutableStateOf<Long?>(null)
     var partyRateNudge: Float? = null
@@ -292,6 +296,7 @@ internal class PlayerScreenRuntime(
     var partyAppInBackground = false
     var playbackSnapshotMark: TimeMark? = null
     val reachedPosition = ReachedPlaybackPosition()
+    var volumeBeforeMute: Float? = null
     var pendingSeekTarget: Pair<Long, TimeMark>? = null
     var streamMediaInfo by mutableStateOf(PlayerMediaInfo())
     var playbackEngineOverride by mutableStateOf<AndroidPlaybackEngine?>(null)

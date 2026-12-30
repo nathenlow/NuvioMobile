@@ -411,10 +411,6 @@ final class MPVPlayerViewController: UIViewController {
     }
     private var _currentErrorMessage: String?
 
-    override var canBecomeFirstResponder: Bool {
-        true
-    }
-
     override var prefersHomeIndicatorAutoHidden: Bool {
         true
     }
@@ -481,7 +477,6 @@ final class MPVPlayerViewController: UIViewController {
         super.viewDidAppear(animated)
         SystemUI.shared.playerDidBecomeVisible(self)
         refreshImmersiveSystemUI()
-        becomeFirstResponder()
         UIApplication.shared.beginReceivingRemoteControlEvents()
         publishCachedNowPlayingInfoIfNeeded()
         syncVideoSurfaceLayout()
@@ -1283,7 +1278,6 @@ final class MPVPlayerViewController: UIViewController {
         pictureInPictureController = nil
         NotificationCenter.default.removeObserver(self)
         UIApplication.shared.endReceivingRemoteControlEvents()
-        resignFirstResponder()
         pendingLoadRetryWorkItem?.cancel()
         pendingLoadRetryWorkItem = nil
         pendingSurfaceLayoutWorkItems.forEach { $0.cancel() }
@@ -1464,9 +1458,6 @@ final class MPVPlayerViewController: UIViewController {
 
     private func publishNowPlayingForPlaybackSession() {
         activateAudioSessionForPlayback()
-        if isViewLoaded, view.window != nil {
-            becomeFirstResponder()
-        }
         UIApplication.shared.beginReceivingRemoteControlEvents()
         publishCachedNowPlayingInfoIfNeeded()
         syncNowPlayingPlaybackState(isPlaying: isPlayerPlaying)

@@ -239,9 +239,7 @@ internal fun PlayerScreenModalHosts(
 
     val season = activeSeasonNumber
     val episode = activeEpisodeNumber
-    val imdbId = activeVideoId?.split(":")?.firstOrNull()?.takeIf { it.startsWith("tt") }
-        ?: parentMetaId.takeIf { it.startsWith("tt") }
-        ?: playingMeta?.imdbId?.takeIf { it.startsWith("tt") }
+    val imdbId = submitIntroImdbId(activeVideoId, parentMetaId, playingMeta)
 
     if (showSubmitIntroModal && season != null && episode != null && !imdbId.isNullOrBlank()) {
         com.nuvio.app.features.player.skip.SubmitIntroDialog(
@@ -278,3 +276,9 @@ internal fun selectDownloadedEpisodeForPlayback(
     }
     return false
 }
+
+/** Null when an intro cannot be submitted for this video. */
+internal fun submitIntroImdbId(videoId: String?, parentMetaId: String, meta: MetaDetails?): String? =
+    videoId?.split(":")?.firstOrNull()?.takeIf { it.startsWith("tt") }
+        ?: parentMetaId.takeIf { it.startsWith("tt") }
+        ?: meta?.imdbId?.takeIf { it.startsWith("tt") }

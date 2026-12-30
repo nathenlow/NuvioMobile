@@ -156,6 +156,13 @@ object ProfileSettingsSync {
                     } finally {
                         isApplyingRemoteBlob = false
                     }
+                    val mergedBlob = exportSettingsBlob()
+                    if (ProfileRepository.activeProfileId != profileId) return@withLock true
+                    if (userId != null &&
+                        lacksPlayerShortcuts(blob = remoteBlob.features.playerSettings, local = mergedBlob.features.playerSettings)
+                    ) {
+                        pushToRemoteLocked(profileId, mergedBlob, userId)
+                    }
                 }
                 if (userId != null) saveMarker(profileId, DocumentSyncMarker(syncedUserId = userId))
                 log.i { "pull(profileId=$profileId) — remote=${remoteBlob != null} applied=$applied" }
@@ -443,3 +450,7 @@ private data class SettingsBlobResponse(
     @SerialName("settings_json") val settingsJson: JsonObject? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
 )
+
+/** An older app version uploads the settings without the shortcuts; this device then puts its own back. */
+internal fun lacksPlayerShortcuts(blob: JsonObject, local: JsonObject): Boolean =
+    local.keys.any { it.startsWith("player_shortcut") && it !in blob }

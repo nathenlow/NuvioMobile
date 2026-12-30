@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NetworkCheck
@@ -109,6 +110,11 @@ internal enum class SettingsPage(
     ),
     PlaybackInterface(
         titleRes = Res.string.settings_playback_page_interface,
+        category = SettingsCategory.Watch,
+        parentPage = Playback,
+    ),
+    PlaybackShortcuts(
+        titleRes = Res.string.settings_playback_page_shortcuts,
         category = SettingsCategory.Watch,
         parentPage = Playback,
     ),
@@ -315,6 +321,7 @@ internal val SettingsPage.icon: ImageVector
         SettingsPage.PlaybackUpNext -> Icons.Default.QueuePlayNext
         SettingsPage.PlaybackSkipSegments -> Icons.Default.FastForward
         SettingsPage.PlaybackInterface -> Icons.Default.Layers
+        SettingsPage.PlaybackShortcuts -> Icons.Default.Keyboard
         SettingsPage.PlaybackAudio -> Icons.AutoMirrored.Filled.VolumeUp
         SettingsPage.PlaybackSubtitles -> Icons.Default.Subtitles
         SettingsPage.PlaybackVideo -> Icons.Default.VideoSettings

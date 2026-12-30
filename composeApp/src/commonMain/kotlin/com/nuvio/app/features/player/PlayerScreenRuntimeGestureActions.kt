@@ -65,16 +65,24 @@ internal fun PlayerScreenRuntime.lockPlayerControls() {
     gestureFeedback = null
     liveGestureFeedback = null
     renderedGestureFeedback = null
+    showPartyPanel = false
+    closePanels()
+}
+
+/** Closes every panel except the watch party, which can stay open next to the video. */
+internal fun PlayerScreenRuntime.closePanels() {
     showAudioModal = false
     showSubtitleModal = false
     showVideoSettingsModal = false
     showStreamInfo = false
-    showPartyPanel = false
+    showSubmitIntroModal = false
+    if (showSourcesPanel) PlayerStreamsRepository.stopSourcesLoading()
     showSourcesPanel = false
+    // Only then: clearing also pauses the plugin searches that look for another source.
+    if (showEpisodesPanel) PlayerStreamsRepository.clearEpisodeStreams()
     showEpisodesPanel = false
     showChaptersPanel = false
     episodeStreamsPanelState = EpisodeStreamsPanelState()
-    PlayerStreamsRepository.clearEpisodeStreams()
 }
 
 internal fun PlayerScreenRuntime.unlockPlayerControls() {
@@ -154,14 +162,6 @@ internal fun PlayerScreenRuntime.showVolumeFeedback(level: PlayerAudioLevel) {
             level = if (level.isMuted) 0f else level.fraction.coerceIn(0f, 1f),
         ),
     )
-}
-
-internal const val PlayerKeyVolumeStep = 1f / 15f
-
-internal fun PlayerScreenRuntime.changeVolumeBy(delta: Float) {
-    val controller = gestureController ?: return
-    val current = controller.currentVolume()?.fraction ?: return
-    controller.setVolume(current + delta)?.let(::showVolumeFeedback)
 }
 
 internal fun PlayerScreenRuntime.togglePlayback() {
@@ -286,35 +286,46 @@ internal fun PlayerScreenRuntime.cyclePlaybackSpeed() {
     val next = speeds.firstOrNull { it > current + 0.01f } ?: speeds.first()
     partyRateNudge = null
     playerController?.setPlaybackSpeed(next)
+    playbackSnapshot = playbackSnapshot.copy(playbackSpeed = next)
     publishPartyPlayback(rate = next)
     showGestureMessage(formatPlaybackSpeedLabel(next))
     controlsVisible = true
 }
 
-internal fun PlayerScreenRuntime.activateHoldToSpeed() {
-    if (!playerSettingsUiState.holdToSpeedEnabled) return
-    if (isPartySynced) return
-    val controller = playerController ?: return
-    if (speedBoostRestoreSpeed != null) return
+/**
+ * The setting only turns off the touch gesture; a key is turned off by removing its shortcut. False when the
+ * speed stays the same.
+ */
+internal fun PlayerScreenRuntime.activateHoldToSpeed(fromKey: Boolean = false): Boolean {
+    if (!fromKey && !playerSettingsUiState.holdToSpeedEnabled) return false
+    if (isPartySynced) return false
+    val controller = playerController ?: return false
+    if (speedBoostRestoreSpeed != null) return false
 
     val targetSpeed = playerSettingsUiState.holdToSpeedValue
     val currentSpeed = playbackSnapshot.playbackSpeed
-    if (abs(currentSpeed - targetSpeed) < 0.01f) return
+    if (abs(currentSpeed - targetSpeed) < 0.01f) return false
 
     isHoldToSpeedGestureActive = true
     speedBoostRestoreSpeed = currentSpeed
+    isSpeedBoostFromKey = fromKey
     controller.setPlaybackSpeed(targetSpeed)
     liveGestureFeedback = GestureFeedbackState(
         message = formatPlaybackSpeedLabel(targetSpeed),
         icon = GestureFeedbackIcon.Speed,
     )
     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+    return true
 }
 
-internal fun PlayerScreenRuntime.deactivateHoldToSpeed() {
+/** Every touch ends with this, which must not end the speed-up of a key that is still held. */
+internal fun PlayerScreenRuntime.deactivateHoldToSpeed(fromKey: Boolean = false) {
+    if (speedBoostRestoreSpeed != null && isSpeedBoostFromKey != fromKey) return
     isHoldToSpeedGestureActive = false
     val restoreSpeed = speedBoostRestoreSpeed ?: return
     playerController?.setPlaybackSpeed(restoreSpeed)
+    // The player reports it a little later, and until then a new press would see the old speed.
+    playbackSnapshot = playbackSnapshot.copy(playbackSpeed = restoreSpeed)
     speedBoostRestoreSpeed = null
     liveGestureFeedback = null
 }
@@ -356,8 +367,8 @@ internal fun PlayerScreenRuntime.rememberSurfaceGestureCallbacks(): PlayerSurfac
     return PlayerSurfaceGestureCallbacks(
         onSurfaceTap = onSurfaceTap,
         onSurfaceDoubleTap = onSurfaceDoubleTap,
-        activateHoldToSpeed = rememberUpdatedState(::activateHoldToSpeed),
-        deactivateHoldToSpeed = rememberUpdatedState(::deactivateHoldToSpeed),
+        activateHoldToSpeed = rememberUpdatedState { activateHoldToSpeed() },
+        deactivateHoldToSpeed = rememberUpdatedState { deactivateHoldToSpeed() },
         showHorizontalSeekPreview = rememberUpdatedState(::showHorizontalSeekPreview),
         showBrightnessFeedback = rememberUpdatedState(::showBrightnessFeedback),
         showVolumeFeedback = rememberUpdatedState(::showVolumeFeedback),
