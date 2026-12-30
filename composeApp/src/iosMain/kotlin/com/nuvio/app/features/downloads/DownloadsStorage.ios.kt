@@ -10,6 +10,8 @@ internal actual object DownloadsStorage {
     private const val maxConcurrentKey = "max_concurrent_downloads"
     private const val fullEpisodeListKey = "save_full_episode_list"
 
+    private const val pendingDeletesKey = "downloads_pending_deletes"
+
     actual fun loadPayload(): String? =
         NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(payloadKey))
 
@@ -66,6 +68,17 @@ internal actual object DownloadsStorage {
 
     actual fun saveProfilesPayload(payload: String) {
         NSUserDefaults.standardUserDefaults.setObject(payload, forKey = profilesKey)
+    }
+
+    actual fun loadPendingDeletes(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(pendingDeletesKey)
+
+    actual fun savePendingDeletes(payload: String?) {
+        if (payload == null) {
+            NSUserDefaults.standardUserDefaults.removeObjectForKey(pendingDeletesKey)
+        } else {
+            NSUserDefaults.standardUserDefaults.setObject(payload, forKey = pendingDeletesKey)
+        }
     }
 
     // Device-wide, like the other storage settings.

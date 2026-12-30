@@ -355,9 +355,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
         transfer?.let { DownloadsLiveStatusPlatform.removeNotification(it.item.id) }
         pump()
         cleanupScope.launch {
-            runCatching { DownloadsDrive.deletePartial(context, fileName) }
             lock(fileName).withLock {
+                // Not when it was started again meanwhile, which writes to the same file.
                 if (store.get(fileName) == null) {
+                    runCatching { DownloadsDrive.deletePartial(context, fileName) }
                     // The files may be on any storage the downloads were kept on.
                     AndroidDownloadStorage.volumes(context).forEach { deletePartFiles(it.directory, fileName) }
                 }
@@ -374,11 +375,14 @@ internal class AndroidDownloadScheduler(val context: Context) {
         transfer: AndroidDownloadTransfer,
         network: Network? = null,
         onProgress: (AndroidDownloadTransfer) -> Unit,
-    ): Boolean = try {
-        executeTransfer(transfer, network, onProgress)
-    } finally {
-        // This transfer is done or stopped, so a waiting download can take its place, even with no screen open.
-        pump()
+    ): Boolean = withContext(Dispatchers.IO) {
+        // Android 14 and up calls this from the main thread, and a drive is slow to open and to finish a file on.
+        try {
+            executeTransfer(transfer, network, onProgress)
+        } finally {
+            // This transfer is done or stopped, so a waiting download can take its place, even with no screen open.
+            pump()
+        }
     }
 
     private suspend fun executeTransfer(

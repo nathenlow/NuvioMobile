@@ -13,6 +13,8 @@ internal actual object DownloadsStorage {
     private const val fullEpisodeListKey = "save_full_episode_list"
     private const val storageVolumeKey = "download_storage_volume"
 
+    private const val pendingDeletesKey = "downloads_pending_deletes"
+
     private var preferences: SharedPreferences? = null
 
     fun initialize(context: Context) {
@@ -52,6 +54,12 @@ internal actual object DownloadsStorage {
 
     actual fun saveStorageVolumeId(value: String) {
         preferences?.edit()?.putString(storageVolumeKey, value)?.apply()
+    }
+
+    actual fun loadPendingDeletes(): String? = preferences?.getString(pendingDeletesKey, null)
+
+    actual fun savePendingDeletes(payload: String?) {
+        preferences?.edit()?.putString(pendingDeletesKey, payload)?.apply()
     }
 
     // Device-wide, like the other download settings.

@@ -93,7 +93,7 @@ fun BulkDownloadScreen(
     val chosenStorageId by session.chosenStorageId.collectAsStateWithLifecycle()
     val driveState by DownloadsDrive.state.collectAsStateWithLifecycle()
     // Read again each time the sheet closes, as an SD card may have been connected or removed.
-    var volumes by remember(driveState, showStorage, downloads.items.size) {
+    var volumes by remember(driveState, showStorage, downloads.items.size, downloads.storageRevision) {
         mutableStateOf(DownloadsRepository.storageVolumes())
     }
     val settingId = remember(volumes) { DownloadsRepository.selectedStorageVolumeId() }

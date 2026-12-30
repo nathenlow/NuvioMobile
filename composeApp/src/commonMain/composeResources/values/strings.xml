@@ -654,6 +654,7 @@
     <string name="downloads_move_series_to_device">Move series to this device (%1$d)</string>
     <string name="downloads_move_to_drive_message">Videos: %1$d (%2$s). They will be listed only while the drive is plugged in.</string>
     <string name="downloads_move_to_device_message">Videos: %1$d (%2$s). They are removed from the USB drive, so other devices lose them.</string>
+    <string name="downloads_delete_from_drive_failed">Could not delete %1$d videos from the drive. They are still on it.</string>
     <string name="downloads_move_to_drive_failed">Could not move %1$s to %2$s. It stays on this device.</string>
     <string name="downloads_pending_drive">Not on the USB drive yet</string>
     <string name="downloads_delete_title">Delete %1$s?</string>
